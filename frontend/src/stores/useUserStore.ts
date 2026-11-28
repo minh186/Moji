@@ -5,7 +5,7 @@ import { userService } from "@/services/userService";
 import { toast } from "sonner";
 import { useChatStore } from "./useChatStore";
 
-export const useUserStore = create<UserState>((set, get) => ({
+export const useUserStore = create<UserState>(() => ({
   // ─── Upload avatar ─────────────────────────────────────────────────────────
   updateAvatarUrl: async (formData) => {
     try {

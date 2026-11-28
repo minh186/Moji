@@ -1,20 +1,29 @@
+import mongoose from "mongoose";
 import Friend from "../models/Friend.js";
 import User from "../models/User.js";
 import FriendRequest from "../models/FriendRequest.js";
+import { io } from "../socket/index.js";
 
 export const sendFriendRequest = async (req, res) => {
   try {
-    const { to, message } = req.body;
+    const { to, message } = req.body ?? {};
 
     const from = req.user._id;
 
-    if (from === to) {
+    if (typeof to !== "string" || !mongoose.isValidObjectId(to)) {
+      return res.status(400).json({ message: "Người nhận không hợp lệ" });
+    }
+
+    // from là ObjectId, to là chuỗi → phải đổi from sang chuỗi rồi mới so sánh được
+    // (so ObjectId === chuỗi luôn ra false, nên trước đây tự gửi lời mời cho mình được)
+    if (from.toString() === to) {
       return res
         .status(400)
         .json({ message: "Không thể gửi lời mời kết bạn cho chính mình" });
     }
 
-    const userExists = await User.exists({ _id: to });
+    // isBot: không kết bạn được với Moji AI
+    const userExists = await User.exists({ _id: to, isBot: { $ne: true } });
 
     if (!userExists) {
       return res.status(404).json({ message: "Người dùng không tồn tại" });
@@ -93,6 +102,14 @@ export const acceptFriendRequest = async (req, res) => {
 
     // sau khi là bạn bè, xóa lời mời cũ
     await FriendRequest.findByIdAndDelete(requestId);
+
+    // báo realtime cho cả 2 người: đã là bạn bè (mở khoá lại khung chat 1-1 nếu từng xoá bạn)
+    io.to(request.from.toString()).emit("friend-added", {
+      userId: request.to.toString(),
+    });
+    io.to(request.to.toString()).emit("friend-added", {
+      userId: request.from.toString(),
+    });
 
     // lấy thông tin của người gửi lời mời để trả về client hiển thị trong giao diện
     const from = await User.findById(request.from)
@@ -197,6 +214,35 @@ export const getFriendRequests = async (req, res) => {
     res.status(200).json({ sent, received });
   } catch (error) {
     console.error("Lỗi khi lấy danh sách yêu cầu kết bạn", error);
+    return res.status(500).json({ message: "Lỗi hệ thống" });
+  }
+};
+
+// ─── Xoá bạn bè ───────────────────────────────────────────────────────────────
+// DELETE /api/friends/:friendId
+// Cuộc trò chuyện 1-1 vẫn giữ lại (xem lại được tin nhắn cũ) nhưng không nhắn tiếp được,
+// vì gửi tin nhắn direct phải qua checkFriendship
+export const removeFriend = async (req, res) => {
+  try {
+    const me = req.user._id.toString();
+    const { friendId } = req.params;
+
+    // userA luôn là id nhỏ hơn (giống lúc tạo Friend)
+    const [userA, userB] = me < friendId ? [me, friendId] : [friendId, me];
+
+    const deleted = await Friend.findOneAndDelete({ userA, userB });
+
+    if (!deleted) {
+      return res.status(404).json({ message: "Hai người không phải bạn bè" });
+    }
+
+    // báo realtime cho cả 2 người (mọi tab đang mở) để khoá khung chat 1-1
+    io.to(me).emit("friend-removed", { userId: friendId });
+    io.to(friendId).emit("friend-removed", { userId: me });
+
+    return res.status(200).json({ message: "Đã xoá bạn bè" });
+  } catch (error) {
+    console.error("Lỗi khi xoá bạn bè", error);
     return res.status(500).json({ message: "Lỗi hệ thống" });
   }
 };

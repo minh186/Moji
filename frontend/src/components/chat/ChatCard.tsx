@@ -2,6 +2,7 @@ import { Card } from "@/components/ui/card";
 import { formatOnlineTime, cn } from "@/lib/utils";
 import { MoreHorizontal } from "lucide-react";
 import type React from "react";
+import { useSidebar } from "@/components/ui/sidebar";
 
 interface ChatCardProps {
   convoId: string;
@@ -24,6 +25,15 @@ const ChatCard = ({
   leftSection,
   subtitle,
 }: ChatCardProps) => {
+  // màn hình điện thoại: sidebar là ngăn trượt đè lên khung chat
+  // → chọn xong đoạn chat thì đóng ngăn lại để thấy tin nhắn
+  const { isMobile, setOpenMobile } = useSidebar();
+
+  const handleClick = () => {
+    onSelect(convoId);
+    if (isMobile) setOpenMobile(false);
+  };
+
   return (
     <Card
       key={convoId}
@@ -32,7 +42,7 @@ const ChatCard = ({
         isActive &&
           "ring-2 ring-primary/50 bg-gradient-to-tr from-primary-glow/10 to-primary-foreground",
       )}
-      onClick={() => onSelect(convoId)} // cập nhật conversation nào đang active để hiển thị nội dung chat tương ứng
+      onClick={handleClick} // cập nhật conversation nào đang active để hiển thị nội dung chat tương ứng
     >
       <div className="flex items-center gap-3">
         {/* Bên trái - phần avatar */}

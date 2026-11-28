@@ -39,6 +39,12 @@ const userSchema = new mongoose.Schema(
       type: String,
       sparse: null, // cho phép null, nhưng khi có giá trị thì không được trùng
     },
+    // true = tài khoản máy (bot), ví dụ "Moji AI". Không đăng nhập được,
+    // không hiện khi tìm kiếm / gợi ý kết bạn
+    isBot: {
+      type: Boolean,
+      default: false,
+    },
   },
   {
     timestamps: true, // mongo tự động thêm 2 trường createdAt, updatedAt

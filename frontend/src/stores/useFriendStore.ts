@@ -1,8 +1,9 @@
 import { friendService } from "@/services/friendService";
 import type { FriendState } from "@/types/store";
 import { create } from "zustand";
+import { useChatStore } from "./useChatStore";
 
-export const useFriendStore = create<FriendState>((set, get) => ({
+export const useFriendStore = create<FriendState>((set) => ({
   friends: [],
   loading: false,
   receivedList: [],
@@ -20,6 +21,17 @@ export const useFriendStore = create<FriendState>((set, get) => ({
       return null;
     } finally {
       set({ loading: false });
+    }
+  },
+  suggestUsers: async (query) => {
+    // không bật "loading" chung ở đây, vì gợi ý chạy liên tục khi gõ
+    // → tránh làm nút "Tìm" / "Kết Bạn" nhấp nháy
+    try {
+      const users = await friendService.suggestUsers(query);
+      return users ?? [];
+    } catch (error) {
+      console.error("Lỗi xảy ra khi lấy gợi ý user", error);
+      return [];
     }
   },
   addFriend: async (to, message) => {
@@ -90,6 +102,20 @@ export const useFriendStore = create<FriendState>((set, get) => ({
       set({ friends: [] });
     } finally {
       set({ loading: false });
+    }
+  },
+  removeFriend: async (friendId) => {
+    try {
+      await friendService.removeFriend(friendId);
+
+      set((state) => ({
+        friends: state.friends.filter((f) => f._id !== friendId),
+      }));
+      // khoá khung chat 1-1 ngay (socket "friend-removed" cũng sẽ báo, cho các tab khác)
+      useChatStore.getState().setFriendStatus(friendId, false);
+    } catch (error) {
+      console.error("Lỗi xảy ra khi xoá bạn bè", error);
+      throw error;
     }
   },
 }));

@@ -22,17 +22,26 @@ export const protectedRoute = (req, res, next) => {
             .status(403)
             .json({ message: "Access token hết hạn hoặc không đúng" });
         }
-        // tìm user
-        const user = await User.findById(decodedUser.userId).select(
-          "-hashedPassword",
-        );
+        // try/catch riêng: lỗi trong hàm callback này không được try/catch bên ngoài bắt,
+        // (vd mất kết nối database) sẽ thành lỗi không ai xử lý và làm tắt server
+        try {
+          // tìm user
+          const user = await User.findById(decodedUser.userId).select(
+            "-hashedPassword",
+          );
 
-        if (!user) {
-          return res.status(404).json({ message: "Người dùng không tồn tại." });
+          if (!user) {
+            return res
+              .status(404)
+              .json({ message: "Người dùng không tồn tại." });
+          }
+          // trả user về trong req
+          req.user = user;
+          next();
+        } catch (error) {
+          console.error("Lỗi khi tìm user trong authMiddleware", error);
+          return res.status(500).json({ message: "Lỗi hệ thống" });
         }
-        // trả user về trong req
-        req.user = user;
-        next();
       },
     );
   } catch (error) {

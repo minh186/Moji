@@ -7,6 +7,7 @@ import UserAvatar from "./UserAvatar";
 import StatusBadge from "./StatusBadge";
 import UnreadCountBadge from "./UnreadCountBadge";
 import { useSocketStore } from "@/stores/useSocketStore";
+import { getParticipantName } from "@/lib/conversation";
 
 const DirectMessageCard = ({ convo }: { convo: Conversation }) => {
   const { user } = useAuthStore();
@@ -15,6 +16,7 @@ const DirectMessageCard = ({ convo }: { convo: Conversation }) => {
     setActiveConversation,
     messages,
     fetchMessages,
+    typingUsers,
   } = useChatStore();
   const { onlineUsers } = useSocketStore();
 
@@ -28,6 +30,8 @@ const DirectMessageCard = ({ convo }: { convo: Conversation }) => {
   const unreadCount = convo.unreadCounts[user._id];
   // tin nhắn cuối cùng nếu có
   const lastMessage = convo.lastMessage?.content ?? "";
+  // người kia đang gõ → hiện "Đang nhập..." thay cho tin nhắn cuối
+  const isTyping = (typingUsers[convo._id] ?? []).includes(otherUser._id);
 
   // khi người dùng click vào conversation
   const handleSelectConversation = async (id: string) => {
@@ -41,7 +45,7 @@ const DirectMessageCard = ({ convo }: { convo: Conversation }) => {
   return (
     <ChatCard
       convoId={convo._id}
-      name={otherUser.displayName ?? ""}
+      name={getParticipantName(otherUser)} // có biệt danh thì hiện biệt danh
       timestamp={
         convo.lastMessage?.createdAt
           ? new Date(convo.lastMessage.createdAt)
@@ -55,7 +59,7 @@ const DirectMessageCard = ({ convo }: { convo: Conversation }) => {
           {/* user avatar */}
           <UserAvatar
             type="sidebar"
-            name={otherUser.displayName ?? ""}
+            name={getParticipantName(otherUser)} // có biệt danh thì hiện biệt danh
             avatarUrl={otherUser.avatarUrl ?? undefined}
           />
           {/* status badge */}
@@ -69,16 +73,20 @@ const DirectMessageCard = ({ convo }: { convo: Conversation }) => {
         </>
       }
       subtitle={
-        <p
-          className={cn(
-            "text-sm truncate",
-            unreadCount > 0
-              ? "font-medium text-foreground"
-              : "text-muted-foreground",
-          )}
-        >
-          {lastMessage}
-        </p>
+        isTyping ? (
+          <p className="text-sm truncate italic text-primary">Đang nhập...</p>
+        ) : (
+          <p
+            className={cn(
+              "text-sm truncate",
+              unreadCount > 0
+                ? "font-medium text-foreground"
+                : "text-muted-foreground",
+            )}
+          >
+            {lastMessage}
+          </p>
+        )
       }
     />
   );

@@ -11,6 +11,11 @@ const participantShema = new mongoose.Schema(
       type: Date, // thời điểm người đó tham gia cuộc hội thoại
       default: Date.now,
     },
+    nickname: {
+      type: String, // biệt danh trong cuộc trò chuyện này (mọi thành viên đều thấy)
+      trim: true,
+      default: null,
+    },
   },
   {
     _id: false, // mongoose không tạo id riêng cho từng phần tử vì đây chỉ là schema phụ
@@ -58,7 +63,7 @@ const conversationSchema = new mongoose.Schema(
   {
     type: {
       type: String,
-      enum: ["direct", "group"],
+      enum: ["direct", "group", "ai"], // ai = trò chuyện riêng với Moji AI
       required: true,
     },
     participants: {

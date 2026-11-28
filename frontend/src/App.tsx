@@ -19,13 +19,19 @@ function App() {
   }, [isDark]);
 
   // theo dõi thay đổi của access token
+  // token được refresh (15 phút/lần) thì giữ nguyên kết nối socket, chỉ ngắt khi đăng xuất
   useEffect(() => {
     if (accessToken) {
       connectSocket();
+    } else {
+      disconnectSocket();
     }
-
-    return () => disconnectSocket();
   }, [accessToken]);
+
+  // ngắt socket khi đóng app
+  useEffect(() => {
+    return () => disconnectSocket();
+  }, []);
 
   return (
     <>

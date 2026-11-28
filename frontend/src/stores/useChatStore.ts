@@ -1,25 +1,126 @@
 import { chatService } from "@/services/chatService";
+import type { Conversation, Message } from "@/types/chat";
 import type { ChatState } from "@/types/store";
 import { create } from "zustand";
 import { persist } from "zustand/middleware";
 import { useAuthStore } from "./useAuthStore";
 import { useSocketStore } from "./useSocketStore";
+import { useAiStore } from "./useAiStore";
+
+// ─── Nhảy tới tin nhắn (bấm vào kết quả tìm kiếm) ────────────────────────────
+// Bình thường khung chat có các tin MỚI NHẤT, kéo lên thì tải thêm tin cũ hơn.
+// Bấm vào 1 kết quả nằm rất xa thì app chỉ tải 1 đoạn tin quanh tin đó, thay cho
+// danh sách đang có. Lúc đó khung chat đang "xem đoạn tin cũ" (hasNewer = true):
+// phía dưới còn tin mới hơn chưa tải → kéo xuống để tải tiếp, hoặc bấm "Về tin nhắn mới nhất".
+
+// đánh dấu tin nào là tin của mình (tin của mình hiện bên phải)
+const markOwn = (messages: Message[]) => {
+  const { user } = useAuthStore.getState();
+  return messages.map((m) => ({ ...m, isOwn: m.senderId === user?._id }));
+};
+
+// Tính hasNewer + newerCursor cho danh sách vừa tải về. Thường thì làm theo server
+// (newerCursor = null nghĩa là đã tới tin mới nhất). Nhưng nếu có tin mới tới ĐÚNG LÚC
+// đang tải thì addMessage đã bỏ qua tin đó (vì lúc đó còn đang xem đoạn tin cũ).
+// Nên so thêm với tin cuối cùng ở sidebar (socket luôn cập nhật): sidebar có tin
+// mới hơn thì coi như vẫn còn tin để tải tiếp, tin đó sẽ không bị sót
+const getNewerState = (
+  conversations: Conversation[],
+  conversationId: string,
+  items: Message[],
+  newerCursor: string | null,
+) => {
+  if (newerCursor) return { hasNewer: true, newerCursor };
+
+  const lastMessage = conversations.find(
+    (c) => c._id === conversationId,
+  )?.lastMessage;
+  const newest = items[items.length - 1];
+  const missed =
+    !!lastMessage &&
+    !!newest &&
+    new Date(lastMessage.createdAt).getTime() >
+      new Date(newest.createdAt).getTime();
+
+  return { hasNewer: missed, newerCursor: missed ? newest.createdAt : null };
+};
+
+// ─── "Đang nhập..." ──────────────────────────────────────────────────────────
+// Người kia gõ liên tục thì cứ vài giây lại báo "typing" 1 lần. Quá 6 giây không nghe
+// báo nữa (vd mất mạng, tắt tab nên không kịp báo "stop-typing") thì tự coi như đã ngừng gõ
+const TYPING_EXPIRE_MS = 6000;
+// hẹn giờ tự tắt của từng người, key = "conversationId:userId"
+const typingExpireTimers = new Map<string, ReturnType<typeof setTimeout>>();
+
+// ─── Cảm xúc, thu hồi, ghim ──────────────────────────────────────────────────
+// Tin nhắn vừa thay đổi tới từ 2 nơi: API trả về (cho người vừa bấm) và socket
+// "message-updated" (cho cả đoạn chat). Nếu tới lệch thứ tự (bản cũ tới sau bản mới)
+// thì bỏ bản cũ, dựa vào updatedAt (server tự cập nhật mỗi lần tin nhắn thay đổi)
+const isOlder = (incoming: Message, current?: Message) =>
+  !!current?.updatedAt &&
+  !!incoming.updatedAt &&
+  new Date(incoming.updatedAt).getTime() <
+    new Date(current.updatedAt).getTime();
+
+// Tin gốc vừa bị thu hồi → các tin đang trích dẫn nó cũng thôi hiện nội dung cũ
+const hideRecalledQuote = (message: Message, recalledId: string): Message =>
+  message.replyTo?.messageId === recalledId
+    ? {
+        ...message,
+        replyTo: {
+          ...message.replyTo,
+          content: null,
+          imgUrl: null,
+          isRecalled: true,
+        },
+      }
+    : message;
+
+// tin ghim gần nhất đứng đầu
+const sortByPinnedAt = (list: Message[]) =>
+  [...list].sort(
+    (a, b) =>
+      new Date(b.pinnedAt ?? 0).getTime() - new Date(a.pinnedAt ?? 0).getTime(),
+  );
 
 export const useChatStore = create<ChatState>()(
   persist(
     (set, get) => ({
       conversations: [],
       messages: {},
+      jumpTarget: null,
+      typingUsers: {},
+      replyTarget: null,
+      pinnedMessages: {},
       activeConversationId: null,
       convoLoading: false,
       messageLoading: false,
       loading: false,
 
-      setActiveConversation: (id) => set({ activeConversationId: id }),
+      setActiveConversation: (id) => {
+        const { activeConversationId: prevId, messages } = get();
+
+        // Rời khỏi đoạn chat đang xem đoạn tin cũ (nhảy tới từ kết quả tìm kiếm)
+        // → bỏ đoạn tin đó, lần sau mở lại sẽ thấy tin mới nhất như bình thường
+        if (prevId && prevId !== id && messages[prevId]?.hasNewer) {
+          const rest = { ...messages };
+          delete rest[prevId];
+          // quên luôn vị trí cuộn mà ChatWindowBody đã lưu cho đoạn tin cũ đó
+          sessionStorage.removeItem(`chat-scroll-${prevId}`);
+          set({ activeConversationId: id, messages: rest });
+          return;
+        }
+
+        set({ activeConversationId: id });
+      },
       reset: () => {
         set({
           conversations: [],
           messages: {},
+          jumpTarget: null,
+          typingUsers: {},
+          replyTarget: null,
+          pinnedMessages: {},
           activeConversationId: null,
           convoLoading: false,
           messageLoading: false,
@@ -31,6 +132,9 @@ export const useChatStore = create<ChatState>()(
           const { conversations } = await chatService.fetchConversations();
 
           set({ conversations, convoLoading: false });
+
+          // lấy (hoặc tạo lần đầu) cuộc trò chuyện với Moji AI
+          useAiStore.getState().fetchAiConversation();
         } catch (error) {
           console.error("Lỗi xảy ra khi fetchConversations:", error);
           set({ convoLoading: false });
@@ -78,6 +182,8 @@ export const useChatStore = create<ChatState>()(
               messages: {
                 ...state.messages,
                 [convoId]: {
+                  // giữ các field khác (vd hasNewer khi đang xem đoạn tin cũ)
+                  ...state.messages[convoId],
                   items: merged,
                   hasMore: !!cursor, // flag kiểm tra còn load được không
                   nextCursor: cursor ?? null, // con trỏ cho lần load kế tiếp
@@ -91,37 +197,74 @@ export const useChatStore = create<ChatState>()(
           set({ messageLoading: false });
         }
       },
-      sendDirectMessage: async (recipientId, content, imgUrl) => {
+      sendDirectMessage: async (
+        recipientId,
+        content,
+        imgUrl,
+        attachment,
+        conversationId,
+        replyToId,
+      ) => {
         try {
-          const { activeConversationId } = get();
+          // Ưu tiên cuộc trò chuyện được truyền vào: gửi nhiều file mất thời gian,
+          // lúc gửi xong người dùng có thể đã mở cuộc trò chuyện khác
+          const convoId = conversationId ?? get().activeConversationId;
           await chatService.sendDirectMessage(
             recipientId,
             content,
             imgUrl,
-            activeConversationId || undefined,
+            convoId || undefined,
+            attachment,
+            replyToId,
           );
 
           // sau khi gửi tin nhắn mới thì reset lại danh sách đã đọc của hội thoại
           set((state) => ({
             conversations: state.conversations.map((c) =>
-              c._id === activeConversationId ? { ...c, seenBy: [] } : c,
+              c._id === convoId ? { ...c, seenBy: [] } : c,
             ),
           }));
+
+          // đang xem đoạn tin cũ → quay về tin mới nhất để thấy tin vừa gửi
+          // (lỗi thì thôi, tin nhắn vẫn đã gửi được)
+          if (convoId && get().messages[convoId]?.hasNewer) {
+            get().jumpToLatest(convoId).catch(() => {});
+          }
         } catch (error) {
           console.error("Lỗi xảy ra khi gửi direct message:", error);
+          // Ném lỗi ra để ô nhập tin nhắn biết mà báo lỗi, giữ lại chữ và file chưa gửi
+          throw error;
         }
       },
-      sendGroupMessage: async (conversationId, content, imgUrl) => {
+      sendGroupMessage: async (
+        conversationId,
+        content,
+        imgUrl,
+        attachment,
+        replyToId,
+      ) => {
         try {
-          await chatService.sendGroupMessage(conversationId, content, imgUrl);
+          await chatService.sendGroupMessage(
+            conversationId,
+            content,
+            imgUrl,
+            attachment,
+            replyToId,
+          );
 
           set((state) => ({
             conversations: state.conversations.map((c) =>
-              c._id === get().activeConversationId ? { ...c, seenBy: [] } : c,
+              c._id === conversationId ? { ...c, seenBy: [] } : c,
             ),
           }));
+
+          // đang xem đoạn tin cũ → quay về tin mới nhất để thấy tin vừa gửi
+          if (get().messages[conversationId]?.hasNewer) {
+            get().jumpToLatest(conversationId).catch(() => {});
+          }
         } catch (error) {
           console.error("Lỗi xảy ra khi gửi group message:", error);
+          throw error;
         }
       },
       addMessage: async (message) => {
@@ -132,6 +275,13 @@ export const useChatStore = create<ChatState>()(
           message.isOwn = message.senderId === user?._id;
 
           const convoId = message.conversationId;
+
+          // Đang xem đoạn tin cũ (nhảy tới từ kết quả tìm kiếm): chưa nối tin mới vào,
+          // vì giữa đoạn tin cũ và tin mới còn nhiều tin chưa tải (sẽ bị hổng ở giữa).
+          // Tin này sẽ hiện khi kéo xuống tải tiếp, hoặc bấm "Về tin nhắn mới nhất"
+          if (get().messages[convoId]?.hasNewer) {
+            return;
+          }
 
           // lấy danh sách hiện có trong store
           let prevItems = get().messages[convoId]?.items ?? [];
@@ -151,9 +301,8 @@ export const useChatStore = create<ChatState>()(
               messages: {
                 ...state.messages,
                 [convoId]: {
+                  ...state.messages[convoId], // giữ hasMore, nextCursor...
                   items: [...prevItems, message],
-                  hasMore: state.messages[convoId].hasMore,
-                  nextCursor: state.messages[convoId].nextCursor ?? undefined,
                 },
               },
             };
@@ -191,6 +340,417 @@ export const useChatStore = create<ChatState>()(
             ),
           })),
         }));
+      },
+
+      // ── Menu chức năng của cuộc trò chuyện ────────────────────────────────
+      // Chỉ cần gọi API: server sẽ gửi socket "conversation-updated" + tin nhắn hệ thống
+      // cho TẤT CẢ thành viên (kể cả mình), nên giao diện tự cập nhật ở mọi máy cùng lúc
+      updateNickname: async (conversationId, userId, nickname) => {
+        try {
+          await chatService.updateNickname(conversationId, userId, nickname);
+        } catch (error) {
+          console.error("Lỗi xảy ra khi đặt biệt danh", error);
+          throw error; // ném ra để component hiện thông báo lỗi
+        }
+      },
+      renameGroup: async (conversationId, name) => {
+        try {
+          await chatService.renameGroup(conversationId, name);
+        } catch (error) {
+          console.error("Lỗi xảy ra khi đổi tên nhóm", error);
+          throw error;
+        }
+      },
+      addMembers: async (conversationId, memberIds) => {
+        try {
+          await chatService.addMembers(conversationId, memberIds);
+        } catch (error) {
+          console.error("Lỗi xảy ra khi thêm thành viên", error);
+          throw error;
+        }
+      },
+      removeMember: async (conversationId, memberId) => {
+        try {
+          await chatService.removeMember(conversationId, memberId);
+        } catch (error) {
+          console.error("Lỗi xảy ra khi xoá thành viên", error);
+          throw error;
+        }
+      },
+      leaveGroup: async (conversationId) => {
+        try {
+          await chatService.leaveGroup(conversationId);
+          // bỏ nhóm khỏi sidebar ngay, không cần chờ socket
+          get().removeConvo(conversationId);
+        } catch (error) {
+          console.error("Lỗi xảy ra khi rời nhóm", error);
+          throw error;
+        }
+      },
+      fetchSharedAttachments: async (conversationId, kind, cursor) => {
+        try {
+          return await chatService.fetchSharedAttachments(
+            conversationId,
+            kind,
+            cursor,
+          );
+        } catch (error) {
+          console.error("Lỗi xảy ra khi lấy file đã gửi", error);
+          throw error;
+        }
+      },
+      searchMessages: async (conversationId, keyword, cursor) => {
+        try {
+          return await chatService.searchMessages(
+            conversationId,
+            keyword,
+            cursor,
+          );
+        } catch (error) {
+          console.error("Lỗi xảy ra khi tìm kiếm tin nhắn", error);
+          throw error;
+        }
+      },
+
+      // ── Nhảy tới tin nhắn (bấm vào kết quả tìm kiếm) ──────────────────────
+      // (không bật messageLoading: cờ đó dành cho lúc mở đoạn chat lần đầu, khi khung chat hiện màn hình chờ)
+      jumpToMessage: async (conversationId, messageId) => {
+        const isLoaded = get().messages[conversationId]?.items.some(
+          (m) => m._id === messageId,
+        );
+
+        // tin chưa có trong khung chat → tải 1 đoạn quanh tin đó, thay cho danh sách đang có
+        if (!isLoaded) {
+          try {
+            const page = await chatService.fetchMessagesAround(
+              conversationId,
+              messageId,
+            );
+            const items = markOwn(page.messages);
+
+            set((state) => ({
+              messages: {
+                ...state.messages,
+                [conversationId]: {
+                  items,
+                  hasMore: !!page.nextCursor,
+                  nextCursor: page.nextCursor,
+                  ...getNewerState(
+                    state.conversations,
+                    conversationId,
+                    items,
+                    page.newerCursor,
+                  ),
+                },
+              },
+            }));
+          } catch (error) {
+            console.error("Lỗi xảy ra khi nhảy tới tin nhắn", error);
+            throw error; // ném ra để component báo lỗi
+          }
+        }
+
+        // ChatWindowBody thấy jumpTarget thì cuộn tới tin đó và tô sáng
+        set({ jumpTarget: { conversationId, messageId } });
+      },
+      fetchNewerMessages: async (conversationId) => {
+        const cursor = get().messages[conversationId]?.newerCursor;
+        if (!cursor) return; // đã tới tin mới nhất
+
+        try {
+          const page = await chatService.fetchNewerMessages(
+            conversationId,
+            cursor,
+          );
+          const newItems = markOwn(page.messages);
+
+          set((state) => {
+            const current = state.messages[conversationId];
+
+            // trong lúc tải, đoạn tin đã đổi (vd vừa bấm "Về tin nhắn mới nhất") → bỏ kết quả này
+            if (!current || current.newerCursor !== cursor) return state;
+
+            const items = [...current.items, ...newItems]; // nối vào cuối (phía dưới)
+
+            return {
+              messages: {
+                ...state.messages,
+                [conversationId]: {
+                  ...current,
+                  items,
+                  // server không trả thêm tin nào → chắc chắn đã tới tin mới nhất
+                  ...(newItems.length > 0
+                    ? getNewerState(
+                        state.conversations,
+                        conversationId,
+                        items,
+                        page.newerCursor,
+                      )
+                    : { hasNewer: false, newerCursor: null }),
+                },
+              },
+            };
+          });
+        } catch (error) {
+          console.error("Lỗi xảy ra khi tải tin nhắn mới hơn", error);
+        }
+      },
+      jumpToLatest: async (conversationId) => {
+        try {
+          // tải lại trang tin mới nhất, giống lúc mới mở đoạn chat
+          const { messages: fetched, cursor } = await chatService.fetchMessages(
+            conversationId,
+            "",
+          );
+          const items = markOwn(fetched);
+
+          set((state) => ({
+            messages: {
+              ...state.messages,
+              [conversationId]: {
+                items,
+                hasMore: !!cursor,
+                nextCursor: cursor ?? null,
+                ...getNewerState(
+                  state.conversations,
+                  conversationId,
+                  items,
+                  null,
+                ),
+              },
+            },
+            // messageId = null → ChatWindowBody cuộn xuống cuối
+            jumpTarget: { conversationId, messageId: null },
+          }));
+        } catch (error) {
+          console.error("Lỗi xảy ra khi về tin nhắn mới nhất", error);
+          throw error;
+        }
+      },
+      clearJumpTarget: () => set({ jumpTarget: null }),
+
+      applyConversationUpdate: (payload) => {
+        set((state) => ({
+          conversations: state.conversations.map((c) =>
+            c._id === payload._id
+              ? {
+                  ...c,
+                  participants: payload.participants,
+                  group: payload.group ?? c.group,
+                }
+              : c,
+          ),
+        }));
+      },
+      receiveConvo: (convo) => {
+        set((state) =>
+          state.conversations.some((c) => c._id === convo._id)
+            ? state
+            : { conversations: [convo, ...state.conversations] },
+        );
+      },
+      removeConvo: (conversationId) => {
+        set((state) => {
+          // xoá tin nhắn đã tải của nhóm này
+          const messages = { ...state.messages };
+          delete messages[conversationId];
+
+          return {
+            conversations: state.conversations.filter(
+              (c) => c._id !== conversationId,
+            ),
+            messages,
+            // đang mở đúng nhóm đó thì quay về màn hình chào
+            activeConversationId:
+              state.activeConversationId === conversationId
+                ? null
+                : state.activeConversationId,
+          };
+        });
+      },
+      setFriendStatus: (userId, isFriend) => {
+        set((state) => ({
+          conversations: state.conversations.map((c) =>
+            c.type === "direct" && c.participants.some((p) => p._id === userId)
+              ? { ...c, isFriend }
+              : c,
+          ),
+        }));
+      },
+
+      // ── "Đang nhập..." ──
+      addTypingUser: (conversationId, userId) => {
+        // mỗi lần nghe báo "typing" thì hẹn lại giờ tự tắt (6 giây)
+        const key = `${conversationId}:${userId}`;
+        clearTimeout(typingExpireTimers.get(key));
+        typingExpireTimers.set(
+          key,
+          setTimeout(
+            () => get().removeTypingUser(conversationId, userId),
+            TYPING_EXPIRE_MS,
+          ),
+        );
+
+        set((state) => {
+          const current = state.typingUsers[conversationId] ?? [];
+          if (current.includes(userId)) return state; // đang hiện rồi, giữ nguyên
+
+          return {
+            typingUsers: {
+              ...state.typingUsers,
+              [conversationId]: [...current, userId],
+            },
+          };
+        });
+      },
+
+      removeTypingUser: (conversationId, userId) => {
+        const key = `${conversationId}:${userId}`;
+        clearTimeout(typingExpireTimers.get(key));
+        typingExpireTimers.delete(key);
+
+        set((state) => {
+          const current = state.typingUsers[conversationId] ?? [];
+          if (!current.includes(userId)) return state;
+
+          return {
+            typingUsers: {
+              ...state.typingUsers,
+              [conversationId]: current.filter((id) => id !== userId),
+            },
+          };
+        });
+      },
+
+      // ── Cảm xúc, trả lời, thu hồi, ghim tin nhắn ──────────────────────────
+      setReplyTarget: (target) => set({ replyTarget: target }),
+
+      reactToMessage: async (message, emoji) => {
+        try {
+          const { user } = useAuthStore.getState();
+          const mine = message.reactions?.find((r) => r.userId === user?._id);
+          // bấm lại đúng emoji mình đang thả → bỏ cảm xúc (gửi null)
+          const nextEmoji = mine?.emoji === emoji ? null : emoji;
+
+          const updated = await chatService.reactToMessage(
+            message._id,
+            nextEmoji,
+          );
+          get().applyMessageUpdate({ message: updated, conversation: null });
+        } catch (error) {
+          console.error("Lỗi xảy ra khi thả cảm xúc", error);
+          throw error; // ném ra để component báo lỗi
+        }
+      },
+
+      recallMessage: async (messageId) => {
+        try {
+          const updated = await chatService.recallMessage(messageId);
+          get().applyMessageUpdate({ message: updated, conversation: null });
+        } catch (error) {
+          console.error("Lỗi xảy ra khi thu hồi tin nhắn", error);
+          throw error;
+        }
+      },
+
+      togglePinMessage: async (message) => {
+        try {
+          const updated = message.pinnedAt
+            ? await chatService.unpinMessage(message._id)
+            : await chatService.pinMessage(message._id);
+          get().applyMessageUpdate({ message: updated, conversation: null });
+        } catch (error) {
+          console.error("Lỗi xảy ra khi ghim / bỏ ghim tin nhắn", error);
+          throw error;
+        }
+      },
+
+      fetchPinnedMessages: async (conversationId) => {
+        try {
+          const list = await chatService.fetchPinnedMessages(conversationId);
+          set((state) => ({
+            pinnedMessages: {
+              ...state.pinnedMessages,
+              [conversationId]: markOwn(list),
+            },
+          }));
+        } catch (error) {
+          console.error("Lỗi xảy ra khi lấy tin nhắn đã ghim", error);
+        }
+      },
+
+      // Thay tin nhắn vừa thay đổi vào: khung chat, danh sách tin ghim, thanh "Đang trả lời"
+      applyMessageUpdate: ({ message, conversation }) => {
+        const { user } = useAuthStore.getState();
+        const updated = { ...message, isOwn: message.senderId === user?._id };
+        const convoId = message.conversationId;
+
+        set((state) => {
+          // 1. khung chat (nếu đã tải đoạn chat này)
+          let messages = state.messages;
+          const current = state.messages[convoId];
+          if (current) {
+            const old = current.items.find((m) => m._id === message._id);
+            if (isOlder(updated, old)) return state; // bản cũ tới muộn → bỏ qua
+
+            messages = {
+              ...state.messages,
+              [convoId]: {
+                ...current,
+                items: current.items.map((m) => {
+                  if (m._id === message._id) return updated;
+                  return message.isRecalled
+                    ? hideRecalledQuote(m, message._id)
+                    : m;
+                }),
+              },
+            };
+          }
+
+          // 2. danh sách tin ghim (nếu đã tải): ghim → thêm / cập nhật, bỏ ghim → xoá
+          let pinnedMessages = state.pinnedMessages;
+          const pinnedList = state.pinnedMessages[convoId];
+          if (pinnedList) {
+            const rest = pinnedList
+              .filter((m) => m._id !== message._id)
+              .map((m) =>
+                message.isRecalled ? hideRecalledQuote(m, message._id) : m,
+              );
+            pinnedMessages = {
+              ...state.pinnedMessages,
+              [convoId]: updated.pinnedAt
+                ? sortByPinnedAt([updated, ...rest])
+                : rest,
+            };
+          }
+
+          // 3. đang trả lời đúng tin vừa bị thu hồi → tắt thanh "Đang trả lời"
+          const replyTarget =
+            message.isRecalled && state.replyTarget?.message._id === message._id
+              ? null
+              : state.replyTarget;
+
+          return { messages, pinnedMessages, replyTarget };
+        });
+
+        // thu hồi đúng tin cuối cùng → đổi dòng xem trước ở sidebar
+        if (conversation?.lastMessage) {
+          const { lastMessage } = conversation;
+          get().updateConversation({
+            _id: conversation._id,
+            lastMessageAt: conversation.lastMessageAt,
+            lastMessage: {
+              _id: lastMessage._id,
+              content: lastMessage.content,
+              createdAt: lastMessage.createdAt,
+              sender: {
+                _id: lastMessage.senderId,
+                displayName: "",
+                avatarUrl: null,
+              },
+            },
+          });
+        }
       },
 
       markAsSeen: async () => {

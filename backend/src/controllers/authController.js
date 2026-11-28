@@ -7,10 +7,19 @@ import Session from "../models/Session.js";
 const ACCESS_TOKEN_TTL = "15m"; // thời gian hết hạn access token, thường là dưới 15m
 const REFRESH_TOKEN_TTL = 14 * 24 * 60 * 60 * 1000; // 14 ngày
 
+// Chỉ nhận chuỗi chữ. Nếu không kiểm tra, người xấu có thể gửi lên 1 object như
+// { "$ne": null } (nghĩa là "khác null"), MongoDB sẽ hiểu đó là điều kiện tìm kiếm
+// và trả về bản ghi đầu tiên tìm được, ví dụ phiên đăng nhập của người khác.
+// cookie-parser còn tự đổi cookie dạng "j:{...}" thành object, nên cookie cũng phải kiểm tra
+const isNonEmptyString = (value) =>
+  typeof value === "string" && value.length > 0;
+
 export const signUp = async (req, res) => {
   try {
-    const { username, password, email, firstName, lastName } = req.body;
-    if (!username || !password || !email || !firstName || !lastName) {
+    const { username, password, email, firstName, lastName } = req.body ?? {};
+    if (
+      ![username, password, email, firstName, lastName].every(isNonEmptyString)
+    ) {
       return res.status(400).json({
         message:
           "Không thể thiếu username, password, email, firstname, lastname",
@@ -45,8 +54,8 @@ export const signUp = async (req, res) => {
 export const signIn = async (req, res) => {
   try {
     // Lấy inputs (username, password)
-    const { username, password } = req.body;
-    if (!username || !password) {
+    const { username, password } = req.body ?? {};
+    if (!isNonEmptyString(username) || !isNonEmptyString(password)) {
       return res.status(400).json({ message: "Thiếu username hoặc password." });
     }
 
@@ -107,7 +116,7 @@ export const signOut = async (req, res) => {
     // lấy refresh token từ cookie
     const token = req.cookies?.refreshToken;
 
-    if (token) {
+    if (isNonEmptyString(token)) {
       // xóa refresh token trong session
       await Session.deleteOne({ refreshToken: token });
 
@@ -127,7 +136,7 @@ export const refreshToken = async (req, res) => {
   try {
     // lấy refresh token từ cookie
     const token = req.cookies?.refreshToken;
-    if (!token) {
+    if (!isNonEmptyString(token)) {
       return res.status(401).json({ message: "Token không tồn tại." });
     }
 

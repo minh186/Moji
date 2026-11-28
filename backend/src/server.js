@@ -6,6 +6,8 @@ import userRoute from "./routes/userRoute.js";
 import friendRoute from "./routes/friendRoute.js";
 import messageRoute from "./routes/messageRoute.js";
 import conversationRoute from "./routes/conversationRoute.js";
+import callRoute from "./routes/callRoute.js";
+import aiRoute from "./routes/aiRoute.js";
 import cookieParser from "cookie-parser";
 import { protectedRoute } from "./middlewares/authMiddleware.js";
 import cors from "cors";
@@ -42,6 +44,8 @@ app.use("/api/users", userRoute);
 app.use("/api/friends", friendRoute);
 app.use("/api/messages", messageRoute);
 app.use("/api/conversations", conversationRoute);
+app.use("/api/calls", callRoute);
+app.use("/api/ai", aiRoute);
 
 connectDB().then(() => {
   // Cho server chạy

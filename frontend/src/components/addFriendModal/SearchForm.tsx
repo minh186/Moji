@@ -6,6 +6,8 @@ import { DialogFooter } from "../ui/dialog";
 import { DialogClose } from "@radix-ui/react-dialog";
 import { Button } from "../ui/button";
 import { Search } from "lucide-react";
+import type { UserSuggestion } from "@/types/user";
+import UsernameSuggestionList from "./UsernameSuggestionList";
 
 interface SearchFormProps {
   register: UseFormRegister<IFormValues>;
@@ -14,6 +16,9 @@ interface SearchFormProps {
   usernameValue: string;
   isFound: boolean | null;
   searchedUsername: string;
+  suggestions: UserSuggestion[];
+  suggestLoading: boolean;
+  onSelectSuggestion: (user: UserSuggestion) => void;
   onSubmit?: (e: React.FormEvent<HTMLFormElement>) => void;
   onCancel: () => void;
 }
@@ -25,6 +30,9 @@ const SearchForm = ({
   loading,
   isFound,
   searchedUsername,
+  suggestions,
+  suggestLoading,
+  onSelectSuggestion,
   onSubmit,
   onCancel,
 }: SearchFormProps) => {
@@ -38,11 +46,21 @@ const SearchForm = ({
         <Input
           id="username"
           placeholder="Gõ tên username vào đây..."
+          autoComplete="off"
           className="glass border-border/50 focus:border-primary/50 transition-smooth"
           {...register("username", {
             required: "Username không được bỏ trống",
           })}
         ></Input>
+        {/* Gợi ý hiện ra khi đã gõ từ 2 ký tự */}
+        {suggestLoading && suggestions.length === 0 && (
+          <p className="text-xs text-muted-foreground">Đang tìm gợi ý...</p>
+        )}
+        <UsernameSuggestionList
+          suggestions={suggestions}
+          onSelect={onSelectSuggestion}
+        />
+
         {errors.username && (
           <p className="error-message">{errors.username.message}</p>
         )}

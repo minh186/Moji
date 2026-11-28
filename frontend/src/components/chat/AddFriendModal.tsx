@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import {
   Dialog,
   DialogContent,
@@ -7,7 +7,7 @@ import {
   DialogTrigger,
 } from "../ui/dialog";
 import { UserPlus } from "lucide-react";
-import type { User } from "@/types/user";
+import type { Friend, UserSuggestion } from "@/types/user";
 import { useFriendStore } from "@/stores/useFriendStore";
 import { useForm } from "react-hook-form";
 import { toast } from "sonner";
@@ -21,21 +21,67 @@ export interface IFormValues {
 
 const AddFriendModal = () => {
   const [isFound, setIsFound] = useState<boolean | null>(null);
-  const [searchUser, setSearchUser] = useState<User>();
+  const [searchUser, setSearchUser] = useState<Friend>();
   const [searchedUsername, setSearchedUsername] = useState("");
-  const { loading, searchByUsername, addFriend } = useFriendStore();
+  const [suggestions, setSuggestions] = useState<UserSuggestion[]>([]);
+  const [suggestLoading, setSuggestLoading] = useState(false);
+  const { loading, searchByUsername, suggestUsers, addFriend } =
+    useFriendStore();
 
   const {
     register,
     handleSubmit,
     watch,
     reset,
+    setValue,
     formState: { errors },
   } = useForm<IFormValues>({
     defaultValues: { username: "", message: "" },
   });
 
   const usernameValue = watch("username");
+
+  // ─── Gợi ý khi đang gõ (debounce 300ms) ───────────────────────────────────
+  // Mỗi lần usernameValue đổi: hẹn giờ 300ms rồi mới gọi API.
+  // Nếu người dùng gõ tiếp trước 300ms → cleanup huỷ hẹn giờ cũ
+  // → chỉ gọi API khi người dùng ngừng gõ, không gọi theo từng phím.
+  useEffect(() => {
+    const query = (usernameValue ?? "").trim();
+
+    if (query.length < 2) {
+      setSuggestions([]);
+      setSuggestLoading(false);
+      return;
+    }
+
+    // cờ "ignore": nếu kết quả về trễ sau khi người dùng đã gõ chữ khác
+    // thì bỏ qua, tránh hiện gợi ý cũ đè lên gợi ý mới
+    let ignore = false;
+    setSuggestLoading(true);
+
+    const timer = setTimeout(async () => {
+      const users = await suggestUsers(query);
+      if (!ignore) {
+        setSuggestions(users);
+        setSuggestLoading(false);
+      }
+    }, 300);
+
+    return () => {
+      ignore = true;
+      clearTimeout(timer);
+    };
+  }, [usernameValue, suggestUsers]);
+
+  // Bấm vào 1 gợi ý → chuyển thẳng sang bước gửi lời mời (giống như tìm thấy)
+  const handleSelectSuggestion = (user: UserSuggestion) => {
+    if (user.relation !== "none") return;
+
+    setValue("username", user.username);
+    setSearchedUsername(user.username);
+    setSearchUser(user);
+    setIsFound(true);
+  };
 
   const handleSearch = handleSubmit(async (data) => {
     const username = data.username.trim();
@@ -75,6 +121,7 @@ const AddFriendModal = () => {
     reset();
     setSearchedUsername("");
     setIsFound(null);
+    setSuggestions([]);
   };
 
   return (
@@ -100,6 +147,9 @@ const AddFriendModal = () => {
               loading={loading}
               isFound={isFound}
               searchedUsername={searchedUsername}
+              suggestions={suggestions}
+              suggestLoading={suggestLoading}
+              onSelectSuggestion={handleSelectSuggestion}
               onSubmit={handleSearch}
               onCancel={handleCancel}
             />

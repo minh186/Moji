@@ -1,5 +1,6 @@
 import { clsx, type ClassValue } from "clsx";
 import { twMerge } from "tailwind-merge";
+import axios from "axios";
 
 export function cn(...inputs: ClassValue[]) {
   return twMerge(clsx(inputs));
@@ -60,4 +61,13 @@ export const formatMessageTime = (date: Date) => {
       date.getMonth() + 1
     }/${date.getFullYear()} ${timeStr}`; // ví dụ: "15/12/2023 18:40"
   }
+};
+
+// Lấy câu báo lỗi backend trả về (vd: "Chỉ người tạo nhóm mới có quyền..."),
+// không có thì dùng câu mặc định
+export const getErrorMessage = (error: unknown, fallback: string) => {
+  if (axios.isAxiosError(error) && error.response?.data?.message) {
+    return error.response.data.message as string;
+  }
+  return fallback;
 };

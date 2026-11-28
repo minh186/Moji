@@ -6,6 +6,9 @@ import ChatWindowHeader from "./ChatWindowHeader";
 import ChatWindowBody from "./ChatWindowBody";
 import MessageInput from "./MessageInput";
 import { useEffect } from "react";
+import PinnedMessagesBar from "../messageActions/PinnedMessagesBar";
+import { useAuthStore } from "@/stores/useAuthStore";
+import { findAiBot } from "@/lib/conversation";
 
 const ChatWindowLayout = () => {
   const {
@@ -15,6 +18,7 @@ const ChatWindowLayout = () => {
     messages,
     markAsSeen,
   } = useChatStore();
+  const { user } = useAuthStore();
 
   // kiểm tra convo nào được chọn
   const selectedConvo =
@@ -40,14 +44,34 @@ const ChatWindowLayout = () => {
     return <ChatWelcomeScreen />;
   }
 
-  if (loading) {
+  // Chỉ hiện màn hình chờ (skeleton) khi đang tải LẦN ĐẦU đoạn chat đang mở,
+  // tức là trong store chưa có tin nào của đoạn chat này.
+  // "loading" (messageLoading) còn bật cả khi kéo lên tải thêm tin cũ, hoặc khi
+  // tải ngầm tin của 1 đoạn chat khác vừa có tin mới. Nếu lúc đó cũng đổi sang
+  // skeleton thì header, khung tin nhắn và ô nhập bị gỡ ra rồi tạo lại từ đầu:
+  // mất chữ đang gõ, file đã chọn, panel thông tin đang mở...
+  if (loading && !messages[selectedConvo._id]) {
     return <ChatWindowSkeleton />;
   }
 
   return (
     <SidebarInset className="flex flex-col h-full flex-1 overflow-hidden rounded-sm shadow-md">
       {/* Header */}
-      <ChatWindowHeader chat={selectedConvo} />
+      {/* key: đổi cuộc trò chuyện thì header tạo mới → panel thông tin tự đóng */}
+      <ChatWindowHeader
+        key={`header-${selectedConvo._id}`}
+        chat={selectedConvo}
+      />
+
+      {/* Tin nhắn đã ghim (chưa ghim tin nào thì không hiện; Moji AI không có ghim)
+          key: đổi đoạn chat thì tạo mới để tải đúng danh sách ghim của đoạn chat đó */}
+      {selectedConvo.type !== "ai" && (
+        <PinnedMessagesBar
+          key={`pinned-${selectedConvo._id}`}
+          convo={selectedConvo}
+          aiBot={findAiBot(conversations, user?._id)}
+        />
+      )}
 
       {/* Body */}
       <div className="flex-1 overflow-y-auto bg-primary-foreground">
@@ -55,7 +79,16 @@ const ChatWindowLayout = () => {
       </div>
 
       {/* Footer */}
-      <MessageInput selectedConvo={selectedConvo} />
+      {/* key: đổi cuộc trò chuyện thì ô nhập được tạo mới (xoá chữ đang gõ,
+          file đang chọn, tắt ghi âm) để không gửi nhầm sang người khác */}
+      {/* chat 1-1 mà đã xoá bạn → không cho nhắn tiếp, hiện thông báo thay ô nhập */}
+      {selectedConvo.type === "direct" && selectedConvo.isFriend === false ? (
+        <div className="border-t bg-background px-4 py-4 text-center text-sm text-muted-foreground">
+          Hai bạn không còn là bạn bè. Hãy kết bạn lại để tiếp tục nhắn tin.
+        </div>
+      ) : (
+        <MessageInput key={selectedConvo._id} selectedConvo={selectedConvo} />
+      )}
     </SidebarInset>
   );
 };

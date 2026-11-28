@@ -27,11 +27,19 @@ import { useAuthStore } from "@/stores/useAuthStore";
 import { NavUser } from "./nav-user";
 import { useChatStore } from "@/stores/useChatStore";
 import ConversationSkeleton from "../skeleton/ConversationSkeleton";
+import AiChatCard from "../chat/AiChatCard";
+import { useAiStore } from "@/stores/useAiStore";
 
 export function AppSidebar({ ...props }: React.ComponentProps<typeof Sidebar>) {
   const { isDark, toggleTheme } = useThemeStore();
   const { user } = useAuthStore();
   const { convoLoading } = useChatStore();
+  const { fetchAiConversation } = useAiStore();
+
+  // mở app thì lấy cuộc trò chuyện với Moji AI (lần đầu server tự tạo)
+  React.useEffect(() => {
+    if (user?._id) fetchAiConversation();
+  }, [user?._id, fetchAiConversation]);
 
   return (
     <Sidebar variant="inset" {...props}>
@@ -69,6 +77,14 @@ export function AppSidebar({ ...props }: React.ComponentProps<typeof Sidebar>) {
         <SidebarGroup>
           <SidebarGroupContent>
             <CreateNewChat />
+          </SidebarGroupContent>
+        </SidebarGroup>
+
+        {/* Moji AI: ghim trên cùng, giống Meta AI của Messenger */}
+        <SidebarGroup>
+          <SidebarGroupLabel className="uppercase">trợ lý ai</SidebarGroupLabel>
+          <SidebarGroupContent className="p-2">
+            <AiChatCard />
           </SidebarGroupContent>
         </SidebarGroup>
 

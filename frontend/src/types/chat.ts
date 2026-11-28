@@ -1,8 +1,11 @@
+import type { CallInfo } from "./call";
+
 export interface Participant {
   _id: string;
   displayName: string;
   avatarUrl?: string | null;
   joinedAt: string;
+  nickname?: string | null; // biệt danh trong cuộc trò chuyện (mọi thành viên đều thấy)
 }
 
 export interface SeenUser {
@@ -29,13 +32,14 @@ export interface LastMessage {
 
 export interface Conversation {
   _id: string;
-  type: "direct" | "group";
+  type: "direct" | "group" | "ai"; // ai = trò chuyện với Moji AI
   group: Group;
   participants: Participant[];
   lastMessageAt: string;
   seenBy: SeenUser[];
   lastMessage: LastMessage | null;
   unreadCounts: Record<string, number>; // key = userId, value = unread count
+  isFriend?: boolean; // chỉ có ở chat direct: false = đã xoá bạn, không nhắn tiếp được
   createdAt: string;
   updatedAt: string;
 }
@@ -44,13 +48,124 @@ export interface ConversationResponse {
   conversations: Conversation[];
 }
 
+// Loại file đính kèm (ảnh vẫn dùng field imgUrl riêng như cũ)
+export type AttachmentType = "file" | "video" | "audio"; // audio = tin nhắn thoại
+
+export interface Attachment {
+  type: AttachmentType;
+  url: string;
+  thumbnailUrl?: string | null; // ảnh bìa (chỉ có ở video)
+  name?: string | null; // tên file gốc
+  size?: number; // dung lượng (byte)
+  mimeType?: string | null;
+  duration?: number; // thời lượng (giây) của video và tin nhắn thoại
+}
+
+// 1 cảm xúc của 1 người với tin nhắn (mỗi người tối đa 1 cảm xúc / tin)
+export interface Reaction {
+  userId: string;
+  emoji: string;
+}
+
+// Bản tóm tắt tin nhắn gốc mà tin này trả lời (lưu sẵn để hiện trích dẫn)
+export interface ReplyTo {
+  messageId: string;
+  senderId: string;
+  content: string | null; // chữ của tin gốc, hoặc "📷 Đã gửi một ảnh"...
+  imgUrl?: string | null; // tin gốc là ảnh → hiện ảnh nhỏ
+  isRecalled?: boolean; // tin gốc đã bị thu hồi
+}
+
 export interface Message {
   _id: string;
   conversationId: string;
   senderId: string;
   content: string | null;
   imgUrl?: string | null;
+  attachment?: Attachment | null; // file, video hoặc tin nhắn thoại
+  call?: CallInfo | null; // chỉ có ở tin nhắn lịch sử cuộc gọi
+  isSystem?: boolean; // tin nhắn hệ thống, vd "Minh đã đổi tên nhóm thành ..."
+  reactions?: Reaction[]; // cảm xúc của mọi người
+  replyTo?: ReplyTo | null; // tin này đang trả lời tin nào
+  isRecalled?: boolean; // đã thu hồi → chỉ hiện "... đã thu hồi một tin nhắn"
+  pinnedAt?: string | null; // thời điểm ghim (null = chưa ghim)
+  pinnedBy?: string | null; // ai đã ghim
   updatedAt?: string | null;
   createdAt: string;
   isOwn?: boolean;
+}
+
+// ─── Menu chức năng của cuộc trò chuyện ──────────────────────────────────────
+
+// Loại file khi xem "File phương tiện" (ảnh + video) hoặc "File" (tài liệu)
+export type SharedAttachmentKind = "media" | "file";
+
+// 1 tin nhắn có ảnh / video / tài liệu (GET /conversations/:id/attachments)
+export interface SharedAttachmentItem {
+  _id: string;
+  senderId: string;
+  imgUrl?: string | null;
+  attachment?: Attachment | null;
+  createdAt: string;
+}
+
+export interface SharedAttachmentPage {
+  items: SharedAttachmentItem[];
+  nextCursor: string | null; // null = hết, không còn trang sau
+}
+
+// 1 tin nhắn tìm được khi tìm kiếm trong đoạn chat (GET /conversations/:id/messages/search)
+export interface MessageSearchItem {
+  _id: string;
+  senderId: string;
+  content: string;
+  createdAt: string;
+}
+
+export interface MessageSearchPage {
+  items: MessageSearchItem[];
+  nextCursor: string | null; // null = hết, không còn trang sau
+}
+
+// Bấm vào kết quả tìm kiếm: 1 đoạn tin quanh tin đó
+// (GET /conversations/:id/messages/around/:messageId)
+export interface MessagesAroundPage {
+  messages: Message[]; // cũ → mới, có cả tin được bấm vào
+  nextCursor: string | null; // mốc tải tin CŨ hơn (null = hết)
+  newerCursor: string | null; // mốc tải tin MỚI hơn (null = đã tới tin mới nhất)
+}
+
+// Đang xem đoạn tin cũ, kéo xuống: các tin mới hơn (GET /conversations/:id/messages/newer)
+export interface NewerMessagesPage {
+  messages: Message[]; // cũ → mới
+  newerCursor: string | null; // null = đã tới tin mới nhất
+}
+
+// Socket "conversation-updated": tên nhóm / thành viên / biệt danh vừa thay đổi
+export interface ConversationUpdatedPayload {
+  _id: string;
+  group: Group | null;
+  participants: Participant[];
+}
+
+// Socket "removed-from-group": mình bị xoá khỏi nhóm hoặc đã rời nhóm (ở tab khác)
+export interface RemovedFromGroupPayload {
+  conversationId: string;
+  reason: "removed" | "left";
+}
+
+// Socket "message-updated": 1 tin vừa được thả cảm xúc / thu hồi / ghim / bỏ ghim
+export interface MessageUpdatedPayload {
+  message: Message;
+  // chỉ có khi tin cuối ở sidebar thay đổi (vd thu hồi đúng tin cuối cùng)
+  conversation: {
+    _id: string;
+    lastMessage: {
+      _id: string;
+      content: string;
+      senderId: string;
+      createdAt: string;
+    } | null;
+    lastMessageAt: string;
+  } | null;
 }

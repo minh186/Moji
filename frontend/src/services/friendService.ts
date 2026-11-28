@@ -6,6 +6,13 @@ export const friendService = {
     return res.data.user;
   },
 
+  // Gợi ý user khi đang gõ: username bắt đầu bằng "query"
+  // dùng params để axios tự mã hoá ký tự đặc biệt trên URL
+  async suggestUsers(query: string) {
+    const res = await api.get("/users/suggest", { params: { q: query } });
+    return res.data.users;
+  },
+
   async sendFriendRequest(to: string, message?: string) {
     const res = await api.post("/friends/requests", { to, message });
     return res.data.message;
@@ -36,6 +43,11 @@ export const friendService = {
     } catch (error) {
       console.error("Lỗi khi gửi declineRequest", error);
     }
+  },
+
+  // Xoá bạn bè (unfriend)
+  async removeFriend(friendId: string) {
+    await api.delete(`/friends/${friendId}`);
   },
 
   async getFriendList() {

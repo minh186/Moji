@@ -1,8 +1,16 @@
+import mongoose from "mongoose";
 import Conversation from "../models/Conversation.js";
 import Friend from "../models/Friend.js";
 
 // hàm hoán đổi a và b nếu a>b
 const pair = (a, b) => (a < b ? [a, b] : [b, a]);
+
+// kiểm tra 2 user có phải bạn bè không (dùng chung cho HTTP middleware và socket)
+export const isFriend = async (a, b) => {
+  const [userA, userB] = pair(a.toString(), b.toString());
+  const friend = await Friend.findOne({ userA, userB });
+  return !!friend;
+};
 
 export const checkFriendship = async (req, res, next) => {
   try {
@@ -13,10 +21,19 @@ export const checkFriendship = async (req, res, next) => {
 
     const memberIds = req.body?.memberIds ?? [];
 
-    if (!recipientId && memberIds.length === 0) {
+    if (!recipientId && (!Array.isArray(memberIds) || memberIds.length === 0)) {
       return res
         .status(400)
         .json({ message: "Cần cung cấp recipientId hoặc memberIds" });
+    }
+
+    // id phải là chuỗi ObjectId hợp lệ (không nhận object kiểu { "$ne": null },
+    // MongoDB sẽ hiểu đó là điều kiện "khác null" và coi như ai cũng là bạn)
+    const ids = recipientId ? [recipientId] : memberIds;
+    if (
+      !ids.every((id) => typeof id === "string" && mongoose.isValidObjectId(id))
+    ) {
+      return res.status(400).json({ message: "Id người dùng không hợp lệ" });
     }
 
     if (recipientId) {
@@ -64,12 +81,18 @@ export const checkFriendship = async (req, res, next) => {
 
 export const checkGroupMembership = async (req, res, next) => {
   try {
-    const { conversationId } = req.body;
+    const { conversationId } = req.body ?? {};
     const userId = req.user._id;
+
+    if (!mongoose.isValidObjectId(conversationId)) {
+      return res.status(400).json({ message: "conversationId không hợp lệ" });
+    }
 
     const conversation = await Conversation.findById(conversationId);
 
-    if (!conversation) {
+    // chỉ tìm đoạn chat NHÓM: nếu không kiểm tra type, có thể gửi id của 1 đoạn chat 1-1
+    // vào đây để nhắn tin cho người đã xoá bạn với mình (lách qua checkFriendship của /direct)
+    if (!conversation || conversation.type !== "group") {
       return res
         .status(404)
         .json({ message: "Không tìm thấy cuộc trò chuyện" });
