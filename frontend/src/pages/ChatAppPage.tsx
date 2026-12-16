@@ -13,8 +13,10 @@ const ChatAppPage = () => {
 
       {/* min-w-0: cho phép khung chat co lại vừa phần còn trống bên cạnh sidebar.
           Thiếu nó, flexbox không cho khung chat nhỏ hơn nội dung bên trong
-          → khung chat bị đẩy tràn ra ngoài màn hình, mất một phần bên phải. */}
-      <div className="flex h-screen w-full min-w-0 p-2">
+          → khung chat bị đẩy tràn ra ngoài màn hình, mất một phần bên phải.
+          h-dvh: cao đúng phần màn hình đang nhìn thấy. h-screen (100vh) trên Safari iPhone
+          tính cả chỗ thanh địa chỉ → ô nhập bị che, cuộn trang thì mất header. */}
+      <div className="flex h-dvh w-full min-w-0 overflow-hidden p-2">
         <ChatWindowLayout />
       </div>
 

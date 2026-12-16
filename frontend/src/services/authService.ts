@@ -1,4 +1,4 @@
-import api from "@/lib/axios";
+import api, { AUTH_API_URL } from "@/lib/axios";
 
 export const authService = {
   signUp: async (
@@ -11,7 +11,7 @@ export const authService = {
     const res = await api.post(
       "/auth/signup",
       { username, password, email, firstName, lastName },
-      { withCredentials: true },
+      { baseURL: AUTH_API_URL, withCredentials: true },
     );
 
     return res.data;
@@ -21,13 +21,17 @@ export const authService = {
     const res = await api.post(
       "/auth/signin",
       { username, password },
-      { withCredentials: true },
+      { baseURL: AUTH_API_URL, withCredentials: true },
     );
     return res.data; // access token
   },
 
   signOut: async () => {
-    return api.post("/auth/signout", {}, { withCredentials: true });
+    return api.post(
+      "/auth/signout",
+      {},
+      { baseURL: AUTH_API_URL, withCredentials: true },
+    );
   },
 
   fetchMe: async () => {
@@ -36,7 +40,11 @@ export const authService = {
   },
 
   refresh: async () => {
-    const res = await api.post("/auth/refresh", { withCredentials: true });
+    const res = await api.post(
+      "/auth/refresh",
+      {},
+      { baseURL: AUTH_API_URL, withCredentials: true },
+    );
     return res.data.accessToken;
   },
 };
