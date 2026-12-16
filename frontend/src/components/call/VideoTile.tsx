@@ -2,6 +2,7 @@ import { useEffect, useRef } from "react";
 import { MicOff } from "lucide-react";
 import { cn } from "@/lib/utils";
 import UserAvatar from "../chat/UserAvatar";
+import RemoteVideo from "./RemoteVideo";
 import type { CallPeer } from "@/types/call";
 
 interface VideoTileProps {
@@ -22,24 +23,33 @@ const VideoTile = ({
 }: VideoTileProps) => {
   const videoRef = useRef<HTMLVideoElement>(null);
 
-  // gắn MediaStream vào thẻ video mỗi khi stream thay đổi
+  // gắn MediaStream vào thẻ video của mình mỗi khi stream thay đổi
+  // (ô của người khác thì RemoteVideo tự gắn)
   useEffect(() => {
     if (videoRef.current) videoRef.current.srcObject = stream;
   }, [stream]);
 
   return (
     <div className="relative flex min-h-0 size-full items-center justify-center overflow-hidden rounded-xl bg-zinc-800">
-      <video
-        ref={videoRef}
-        autoPlay
-        playsInline
-        muted={isLocal}
-        className={cn(
-          "absolute inset-0 size-full object-cover",
-          isLocal && "-scale-x-100",
-          !showVideo && "invisible",
-        )}
-      />
+      {/* ô của mình: lấp đầy ô + lật như gương
+          ô của người khác: hiện đủ hình + nền mờ (cam điện thoại dọc không bị phóng to) */}
+      {isLocal ? (
+        <video
+          ref={videoRef}
+          autoPlay
+          playsInline
+          muted
+          className={cn(
+            "absolute inset-0 size-full object-cover -scale-x-100",
+            !showVideo && "invisible",
+          )}
+        />
+      ) : (
+        <RemoteVideo
+          stream={stream}
+          className={cn(!showVideo && "invisible")}
+        />
+      )}
 
       {!showVideo && (
         <UserAvatar

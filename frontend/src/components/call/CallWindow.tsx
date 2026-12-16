@@ -3,6 +3,7 @@ import { useCallStore } from "@/stores/useCallStore";
 import { useCallDuration } from "@/hooks/useCallDuration";
 import UserAvatar from "../chat/UserAvatar";
 import CallControls from "./CallControls";
+import RemoteVideo from "./RemoteVideo";
 
 // callback ref gắn MediaStream vào thẻ <video>/<audio> mỗi khi element hoặc stream thay đổi
 const bindStream =
@@ -47,16 +48,11 @@ const CallWindow = () => {
 
   return (
     <div className="fixed inset-0 z-50 flex flex-col bg-zinc-950 text-white">
-      {/* video của người bên kia (full màn hình) */}
+      {/* video của người bên kia (full màn hình, hiện đủ hình + nền mờ) */}
       {isVideo ? (
-        <video
-          ref={bindStream(remoteStream)}
-          autoPlay
-          playsInline
-          className={cn(
-            "absolute inset-0 size-full object-cover",
-            !showRemoteVideo && "hidden",
-          )}
+        <RemoteVideo
+          stream={remoteStream}
+          className={cn(!showRemoteVideo && "hidden")}
         />
       ) : (
         <audio ref={bindStream(remoteStream)} autoPlay />
