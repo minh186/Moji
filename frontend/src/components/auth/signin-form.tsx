@@ -32,8 +32,14 @@ export function SigninForm({
 
   const onSubmit = async (data: SignInFormValues) => {
     const { username, password } = data;
-    await signIn(username, password);
-    navigate("/");
+    const success = await signIn(username, password);
+
+    // Sai thông tin thì ở lại trang đăng nhập (store đã hiện 1 thông báo lỗi).
+    // Trước đây vẫn chuyển sang "/" dù đăng nhập lỗi: trang chat thấy chưa đăng nhập
+    // nên gọi refresh token, lỗi tiếp → hiện thêm thông báo "Phiên đăng nhập đã hết hạn"
+    if (success) {
+      navigate("/");
+    }
   };
 
   return (

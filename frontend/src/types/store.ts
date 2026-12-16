@@ -63,9 +63,9 @@ export interface AuthState {
     email: string,
     firstName: string,
     lastName: string,
-  ) => Promise<void>;
+  ) => Promise<boolean>; // true = đăng ký thành công
 
-  signIn: (username: string, password: string) => Promise<void>;
+  signIn: (username: string, password: string) => Promise<boolean>; // true = đăng nhập thành công
   signOut: () => Promise<void>;
   fetchMe: () => Promise<void>;
   refresh: () => Promise<void>;

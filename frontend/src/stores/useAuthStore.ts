@@ -5,6 +5,7 @@ import type { AuthState } from "@/types/store";
 import { persist } from "zustand/middleware";
 import { useAiStore } from "./useAiStore";
 import { useChatStore } from "./useChatStore";
+import { getErrorMessage } from "@/lib/utils";
 
 export const useAuthStore = create<AuthState>()(
   persist(
@@ -29,6 +30,8 @@ export const useAuthStore = create<AuthState>()(
         sessionStorage.clear();
       },
 
+      // trả về true nếu đăng ký thành công, false nếu thất bại (trùng username, lỗi mạng...)
+      // để form đăng ký biết có nên chuyển sang trang đăng nhập hay không
       signUp: async (username, password, email, firstName, lastName) => {
         try {
           set({ loading: true });
@@ -45,14 +48,20 @@ export const useAuthStore = create<AuthState>()(
           toast.success(
             "Đăng ký thành công! Bạn sẽ được chuyển sang trang đăng nhập",
           );
+          return true;
         } catch (error) {
           console.error(error);
-          toast.error("Đăng ký không thành công");
+          // hiện lý do backend gửi về (vd "username đã tồn tại"),
+          // không có (vd mất mạng) thì dùng câu mặc định
+          toast.error(getErrorMessage(error, "Đăng ký không thành công"));
+          return false;
         } finally {
           set({ loading: false });
         }
       },
 
+      // trả về true nếu đăng nhập thành công, false nếu thất bại (sai mật khẩu, lỗi mạng...)
+      // để form đăng nhập biết có nên chuyển sang trang chat hay không
       signIn: async (username, password) => {
         try {
           get().clearState();
@@ -65,9 +74,13 @@ export const useAuthStore = create<AuthState>()(
           useChatStore.getState().fetchConversations(); // lấy danh sách các cuộc trò chuyện
 
           toast.success("Chào mừng bạn quay lại với Moji!");
+          return true;
         } catch (error) {
           console.error(error);
-          toast.error("Đăng nhập không thành công!");
+          // hiện lý do backend gửi về (vd "username hoặc password không chính xác."),
+          // không có (vd mất mạng) thì dùng câu mặc định
+          toast.error(getErrorMessage(error, "Đăng nhập không thành công!"));
+          return false;
         } finally {
           set({ loading: false });
         }

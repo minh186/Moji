@@ -37,9 +37,19 @@ export function SignupForm({
     const { firstname, lastname, username, email, password } = data;
 
     // gọi backend để signup
-    await signUp(username, password, email, firstname, lastname);
+    const success = await signUp(
+      username,
+      password,
+      email,
+      firstname,
+      lastname,
+    );
 
-    navigate("/signin");
+    // Đăng ký lỗi (vd trùng username) thì ở lại trang đăng ký, giữ nguyên những gì đã nhập
+    // để sửa lại. Trước đây vẫn chuyển sang trang đăng nhập nên phải nhập lại từ đầu
+    if (success) {
+      navigate("/signin");
+    }
   };
 
   return (

@@ -32,6 +32,15 @@ export const signUp = async (req, res) => {
     if (duplicate) {
       return res.status(409).json({ message: "username đã tồn tại" });
     }
+
+    // Kiểm tra email đã có ai dùng chưa (trong model User, email cũng không được trùng).
+    // Không kiểm tra thì MongoDB báo lỗi trùng khoá và người dùng chỉ thấy "Lỗi hệ thống"
+    const duplicateEmail = await User.findOne({ email });
+
+    if (duplicateEmail) {
+      return res.status(409).json({ message: "Email đã được sử dụng" });
+    }
+
     // Mã hóa password
     const hashedPassword = await bcrypt.hash(password, 10); //salt = 10, số lần bcrypt thực hiện để mã hóa
 
