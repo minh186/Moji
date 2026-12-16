@@ -67,7 +67,6 @@ const ChatWindowBody = () => {
   const aiText = streamingText[activeConversationId!];
 
   // ref
-  const messagesEndRef = useRef<HTMLDivElement>(null);
   const containerRef = useRef<HTMLDivElement>(null);
   const newerLoaderRef = useRef<HTMLParagraphElement>(null); // dòng "Đang tải tin nhắn mới hơn..."
   const loadingNewerRef = useRef<string | null>(null); // id cuộc trò chuyện đang tải tin mới hơn
@@ -85,15 +84,19 @@ const ChatWindowBody = () => {
     setLastMessageStatus(seenBy.length > 0 ? "seen" : "delivered");
   }, [selectedConvo]);
 
-  // kéo xuống dưới khi load convo
+  // Mở 1 đoạn chat (bấm vào đoạn chat, hoặc lần đầu hiện ra sau khi tải lại trang)
+  // → luôn hiện tin nhắn mới nhất ở dưới cùng.
+  // Trước hết quên vị trí cuộn đã lưu của lần xem trước (sessionStorage vẫn còn sau khi
+  // tải lại trang), để effect "cuộn đến vị trí đã lưu" ở dưới không kéo về chỗ cũ.
+  // Chỉ cuộn khung tin nhắn (scrollTop), không dùng scrollIntoView vì nó cuộn cả trang.
+  // Khung chat xếp ngược (flex-col-reverse) nên scrollTop = 0 là dưới cùng
   useLayoutEffect(() => {
-    if (!messagesEndRef.current) return;
+    sessionStorage.removeItem(key);
 
-    messagesEndRef.current?.scrollIntoView({
-      // behavior: "smooth",
-      block: "end",
-    });
-  }, [activeConversationId]);
+    const container = containerRef.current;
+    if (!container) return;
+    container.scrollTop = 0;
+  }, [key]);
 
   const fetchMoreMessages = async () => {
     if (!activeConversationId) {
@@ -311,7 +314,6 @@ const ChatWindowBody = () => {
         onScroll={handleScroll}
         className="flex flex-col-reverse overflow-y-auto overflow-x-hidden beautiful-scrollbar"
       >
-        <div ref={messagesEndRef}></div>
         {/* "Đang nhập...": nằm sát cuối khung chat, ngay dưới tin mới nhất
             (khung xếp ngược nên phần tử đứng trước trong code nằm dưới cùng).
             Đang xem đoạn tin cũ thì không hiện, vì phía dưới chưa phải tin mới nhất */}
