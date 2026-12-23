@@ -71,7 +71,7 @@ export const useAuthStore = create<AuthState>()(
           get().setAccessToken(accessToken);
 
           await get().fetchMe(); // lấy thông tin user
-          useChatStore.getState().fetchConversations(); // lấy danh sách các cuộc trò chuyện
+          // danh sách cuộc trò chuyện do ChatAppPage tự tải khi mở trang chat
 
           toast.success("Chào mừng bạn quay lại với Moji!");
           return true;

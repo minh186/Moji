@@ -128,7 +128,9 @@ export const useChatStore = create<ChatState>()(
       },
       fetchConversations: async () => {
         try {
-          set({ convoLoading: true });
+          // đã có danh sách (tải lại ngầm khi quay lại app) thì không hiện skeleton,
+          // tránh sidebar nháy trống rồi hiện lại
+          if (get().conversations.length === 0) set({ convoLoading: true });
           const { conversations } = await chatService.fetchConversations();
 
           set({ conversations, convoLoading: false });
