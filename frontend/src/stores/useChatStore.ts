@@ -296,8 +296,9 @@ export const useChatStore = create<ChatState>()(
 
           // gọi api để lấy tin nhắn mới
           try {
-            const { messages: fetched, cursor } = await withRetry(() =>
-              chatService.fetchMessages(convoId, nextCursor),
+            const { messages: fetched, cursor } = await withRetry(
+              () => chatService.fetchMessages(convoId, nextCursor),
+              () => get().activeConversationId === convoId, // còn mở thì thử tới khi được
             );
 
             // giải mã tin đã mã hóa (nếu có), rồi đánh dấu tin nào là của mình
@@ -335,8 +336,6 @@ export const useChatStore = create<ChatState>()(
             });
           } catch (error) {
             console.error("Lỗi xảy ra khi fetchMessages:", error);
-          } finally {
-            set({ messageLoading: false });
           }
         };
 
@@ -345,7 +344,11 @@ export const useChatStore = create<ChatState>()(
         if (!loadingPages.has(pageKey)) {
           loadingPages.set(
             pageKey,
-            loadPage().finally(() => loadingPages.delete(pageKey)),
+            loadPage().finally(() => {
+              loadingPages.delete(pageKey);
+              // trang của đoạn chat khác có thể vẫn đang tải
+              set({ messageLoading: loadingPages.size > 0 });
+            }),
           );
         }
         return loadingPages.get(pageKey);
@@ -666,9 +669,9 @@ export const useChatStore = create<ChatState>()(
         if (!cursor) return; // đã tới tin mới nhất
 
         try {
-          const page = await chatService.fetchNewerMessages(
-            conversationId,
-            cursor,
+          const page = await withRetry(
+            () => chatService.fetchNewerMessages(conversationId, cursor),
+            () => get().activeConversationId === conversationId, // còn mở thì thử tới khi được
           );
           const newItems = await prepareMessages(page.messages);
 

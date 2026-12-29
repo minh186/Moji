@@ -35,13 +35,19 @@ const getRowOffset = (container: HTMLElement, messageId?: string) => {
 };
 
 // Lưu chỗ đang xem vào sessionStorage
-const saveScroll = (container: HTMLElement, key: string, newestId?: string) => {
+const saveScroll = (
+  container: HTMLElement,
+  key: string,
+  newestId: string | undefined,
+  hasNewer: boolean,
+) => {
   sessionStorage.setItem(
     key,
     JSON.stringify({
       scrollTop: container.scrollTop, // vị trí cuộn hiện tại
       newestId, // tin mới nhất đang có trong khung chat...
       newestOffset: getRowOffset(container, newestId), // ...và nó đang nằm ở đâu
+      hasNewer, // đang xem đoạn tin cũ, phía dưới còn tin mới hơn chưa tải
     }),
   );
 };
@@ -77,8 +83,10 @@ const ChatWindowBody = () => {
   const reversedMessages = [...messages].reverse();
   const newestId = messages[messages.length - 1]?._id;
   const hasMore = allMessages[activeConversationId!]?.hasMore ?? false;
+  const olderCursor = allMessages[activeConversationId!]?.nextCursor; // mốc của trang cũ hơn sắp tải
   // đang xem đoạn tin cũ (nhảy tới từ kết quả tìm kiếm): phía dưới còn tin mới hơn chưa tải
   const hasNewer = allMessages[activeConversationId!]?.hasNewer ?? false;
+  const newerCursor = allMessages[activeConversationId!]?.newerCursor; // mốc của trang mới hơn sắp tải
   const selectedConvo = conversations.find(
     (c) => c._id === activeConversationId,
   );
@@ -107,7 +115,6 @@ const ChatWindowBody = () => {
   // ref
   const containerRef = useRef<HTMLDivElement>(null);
   const newerLoaderRef = useRef<HTMLParagraphElement>(null); // dòng "Đang tải tin nhắn mới hơn..."
-  const loadingNewerRef = useRef<string | null>(null); // id cuộc trò chuyện đang tải tin mới hơn
   const isAtBottomRef = useRef(true); // đang ở (gần) cuối khung chat không
 
   // seen status
@@ -155,7 +162,7 @@ const ChatWindowBody = () => {
       return;
     }
 
-    saveScroll(container, key, newestId);
+    saveScroll(container, key, newestId, hasNewer);
   };
 
   // Kéo lên xa khỏi cuối thì hiện nút mũi tên (giống Messenger).
@@ -170,9 +177,23 @@ const ChatWindowBody = () => {
     setAwayFromBottomId(isAway ? activeConversationId : null);
   };
 
+  // Kéo tới đầu khung chat thì tải thêm tin cũ. Bình thường InfiniteScroll (ở dưới) đã tự gọi,
+  // nhưng lúc máy chậm nó có thể bỏ lỡ: trình duyệt gom 2 lần báo "chưa thấy", "đã thấy" vào
+  // 1 lượt, mà thư viện này chỉ đọc lần báo đầu tiên → không tải nữa.
+  // Gọi thêm ở đây không sợ tải trùng, vì cùng 1 trang thì fetchMessages chỉ tải 1 lần
+  const loadMoreAtTop = () => {
+    const container = containerRef.current;
+    if (!container || !hasMore) return;
+
+    const { scrollHeight, clientHeight, scrollTop } = container;
+    const distanceToTop = scrollHeight - clientHeight + scrollTop; // scrollTop là số âm
+    if (distanceToTop < 50) fetchMoreMessages();
+  };
+
   const handleScroll = () => {
     handleScrollSave();
     updateScrollButton();
+    loadMoreAtTop();
   };
 
   // Có tin được thêm vào phía DƯỚI → giữ nguyên chỗ đang đọc. Có 2 trường hợp:
@@ -194,15 +215,12 @@ const ChatWindowBody = () => {
     // không có gì mới ở dưới, hoặc vừa thay cả danh sách nên không còn tin làm mốc
     if (saved.newestId === newestId || offset === null) return;
 
-    const isLoadingNewer =
-      !!loadingNewerRef.current &&
-      loadingNewerRef.current === activeConversationId;
     const isFarFromBottom = -saved.scrollTop > SCROLL_BUTTON_OFFSET;
-    if (!isLoadingNewer && !isFarFromBottom) return;
+    if (!saved.hasNewer && !isFarFromBottom) return;
 
     container.scrollTop += offset - saved.newestOffset;
-    saveScroll(container, key, newestId);
-  }, [messages.length, newestId, activeConversationId, key]);
+    saveScroll(container, key, newestId, hasNewer);
+  }, [messages.length, newestId, hasNewer, key]);
 
   // cuộn đến vị trí đã lưu trong session storage khi component render
   useLayoutEffect(() => {
@@ -274,16 +292,17 @@ const ChatWindowBody = () => {
     const loader = newerLoaderRef.current;
     const container = containerRef.current;
     const convoId = activeConversationId;
-    if (!hasNewer || !loader || !container || !convoId) return;
+    if (!newerCursor || !loader || !container || !convoId) return;
 
+    let isLoading = false;
     const observer = new IntersectionObserver(
-      ([entry]) => {
+      (entries) => {
         // đang tải dở thì thôi, không gửi thêm yêu cầu trùng
-        if (!entry.isIntersecting || loadingNewerRef.current) return;
+        if (isLoading || !entries.some((e) => e.isIntersecting)) return;
 
-        loadingNewerRef.current = convoId;
+        isLoading = true;
         fetchNewerMessages(convoId).finally(() => {
-          loadingNewerRef.current = null;
+          isLoading = false;
         });
       },
       // báo sớm từ lúc dòng đó còn cách 200px, để tin mới kịp hiện trước khi kéo tới
@@ -292,8 +311,8 @@ const ChatWindowBody = () => {
 
     observer.observe(loader);
     return () => observer.disconnect();
-    // messages.length: tải xong thì theo dõi lại, nếu dòng đó vẫn đang hiện thì tải tiếp
-  }, [activeConversationId, hasNewer, messages.length, fetchNewerMessages]);
+    // newerCursor: tải xong 1 trang thì theo dõi lại, nếu dòng đó vẫn đang hiện thì tải tiếp
+  }, [activeConversationId, newerCursor, fetchNewerMessages]);
 
   // nút mũi tên hiện khi: đang kéo lên xa khỏi cuối,
   // hoặc đang xem đoạn tin cũ (phía dưới còn tin mới hơn chưa tải)
@@ -369,23 +388,7 @@ const ChatWindowBody = () => {
         {e2eeNotes.keyChangedAtEnd && !hasNewer && !peerKeys?.changed && (
           <KeyChangedLine peerName={getParticipantName(peer)} />
         )}
-        <InfiniteScroll
-          dataLength={messages.length}
-          next={fetchMoreMessages}
-          hasMore={hasMore}
-          scrollableTarget="scrollableDiv"
-          loader={
-            <p className="py-2 text-center text-sm text-muted-foreground">
-              Đang tải tin nhắn cũ hơn...
-            </p>
-          }
-          inverse={true}
-          style={{
-            display: "flex",
-            flexDirection: "column-reverse",
-            overflow: "visible",
-          }}
-        >
+        <div className="flex flex-col-reverse">
           {reversedMessages.map((message, index) => (
             <Fragment key={message._id ?? index}>
               <MessageItem
@@ -404,6 +407,28 @@ const ChatWindowBody = () => {
               )}
             </Fragment>
           ))}
+        </div>
+        {/* Dòng "Đang tải tin nhắn cũ hơn..." ở trên cùng: lọt vào khung chat thì InfiniteScroll
+            gọi next đúng 1 lần rồi tự khóa, chờ số tin (dataLength) thay đổi mới mở. Nên:
+            - tải lỗi (mất mạng) thì fetchMessages phải tự thử lại tới khi được
+            - mỗi trang 1 key riêng: tải xong 1 trang, sang đoạn chat khác hay danh sách vừa
+              được thay thì React tạo InfiniteScroll mới, không dính khóa của lần trước
+              (các tin nằm ngoài, chứ bọc vào trong thì đổi key là vẽ lại hết các tin) */}
+        <InfiniteScroll
+          key={`${activeConversationId}-${olderCursor}`}
+          dataLength={messages.length}
+          next={fetchMoreMessages}
+          hasMore={hasMore}
+          scrollableTarget="scrollableDiv"
+          loader={
+            <p className="py-2 text-center text-sm text-muted-foreground">
+              Đang tải tin nhắn cũ hơn...
+            </p>
+          }
+          inverse={true}
+          style={{ overflow: "visible" }}
+        >
+          {null}
         </InfiniteScroll>
       </div>
 

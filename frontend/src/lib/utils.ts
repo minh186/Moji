@@ -81,16 +81,22 @@ export const wait = (ms: number) =>
 
 // Gọi API lấy dữ liệu, bị lỗi thì thử lại (tối đa 3 lần). Mạng vừa có lại hay chập chờn vài
 // giây đầu, gọi đúng 1 lần mà trượt thì dữ liệu thiếu mãi tới khi F5.
+// Chỗ đang hiện "Đang tải..." thì truyền thêm stillNeeded: hết 3 lần mà vẫn còn cần dữ liệu
+// (vd đoạn chat đó còn đang mở) thì cứ thử tiếp, tới khi có mạng lại.
 // Chỉ dùng cho API ĐỌC dữ liệu (gọi mấy lần cũng như nhau), không dùng để gửi tin nhắn
-export const withRetry = async <T>(getData: () => Promise<T>): Promise<T> => {
+export const withRetry = async <T>(
+  getData: () => Promise<T>,
+  stillNeeded = () => false,
+): Promise<T> => {
   for (let attempt = 1; ; attempt++) {
     try {
       return await getData();
     } catch (error) {
       const status = axios.isAxiosError(error) && error.response?.status;
       // server đã từ chối rõ ràng (vd không còn trong nhóm) thì hỏi lại cũng vậy
-      if (attempt === 3 || (status && status < 500)) throw error;
-      await wait(attempt * 1000);
+      if (status && status < 500) throw error;
+      if (attempt >= 3 && !stillNeeded()) throw error;
+      await wait(Math.min(attempt, 5) * 1000); // chờ 1, 2, 3, 4 rồi mỗi lần 5 giây
     }
   }
 };
