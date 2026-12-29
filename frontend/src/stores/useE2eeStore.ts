@@ -53,7 +53,7 @@ import { useChatStore } from "./useChatStore";
 import { clearLocalSearch } from "@/lib/localSearch";
 import { getOtherParticipant } from "@/lib/conversation";
 import { FILE_PREVIEWS } from "@/lib/message";
-import { getErrorMessage } from "@/lib/utils";
+import { getErrorMessage, wait } from "@/lib/utils";
 
 // ═════════════════════════════════════════════════════════════════════════════
 // Mã hóa đầu cuối: trạng thái trên máy này + các hàm mã hóa / giải mã tin nhắn
@@ -102,8 +102,6 @@ const tabChannel =
   typeof BroadcastChannel === "undefined"
     ? null
     : new BroadcastChannel("moji-e2ee");
-
-const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
 const getMyId = () => useAuthStore.getState().user?._id;
 

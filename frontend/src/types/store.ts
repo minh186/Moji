@@ -191,6 +191,10 @@ export interface ChatState {
   jumpToLatest: (conversationId: string) => Promise<void>;
   clearJumpTarget: () => void;
 
+  // ── Tải bù những gì đã lỡ lúc mất kết nối ──
+  refreshOpenChat: () => Promise<void>; // chỉ đoạn chat đang mở
+  syncWithServer: () => Promise<void>; // tất cả: sidebar + mọi đoạn chat đã tải
+
   // ── Xử lý sự kiện socket ──
   // "conversation-updated": tên nhóm / thành viên / biệt danh thay đổi
   applyConversationUpdate: (payload: ConversationUpdatedPayload) => void;
@@ -201,10 +205,7 @@ export interface ChatState {
   // "friend-added" / "friend-removed": mở / khoá khung chat 1-1 với người đó
   setFriendStatus: (userId: string, isFriend: boolean) => void;
   // "user-offline": có người vừa thoát app → nhớ giờ để hiện "Hoạt động ... phút trước"
-  // (times: id người dùng → giờ hoạt động gần nhất)
-  setLastActive: (times: Record<string, string | null | undefined>) => void;
-  // kết nối lại sau khi rớt mạng: có thể đã lỡ "user-offline" → hỏi lại server
-  refreshLastActive: () => Promise<void>;
+  setLastActive: (userId: string, lastActiveAt: string) => void;
   // "typing" / "stop-typing": 1 người bắt đầu / ngừng gõ trong 1 đoạn chat
   addTypingUser: (conversationId: string, userId: string) => void;
   removeTypingUser: (conversationId: string, userId: string) => void;

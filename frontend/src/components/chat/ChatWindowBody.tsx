@@ -25,6 +25,27 @@ const HIGHLIGHT_MS = 2500;
 // kéo lên xa khỏi cuối hơn bao nhiêu px thì hiện nút mũi tên "Về tin nhắn mới nhất"
 const SCROLL_BUTTON_OFFSET = 300;
 
+// mép trên của 1 tin đang cách đáy khung chat bao nhiêu px (null = khung chat không có tin đó)
+const getRowOffset = (container: HTMLElement, messageId?: string) => {
+  const row = container.querySelector(`[data-message-id="${messageId}"]`);
+  if (!row) return null;
+  return (
+    row.getBoundingClientRect().top - container.getBoundingClientRect().bottom
+  );
+};
+
+// Lưu chỗ đang xem vào sessionStorage
+const saveScroll = (container: HTMLElement, key: string, newestId?: string) => {
+  sessionStorage.setItem(
+    key,
+    JSON.stringify({
+      scrollTop: container.scrollTop, // vị trí cuộn hiện tại
+      newestId, // tin mới nhất đang có trong khung chat...
+      newestOffset: getRowOffset(container, newestId), // ...và nó đang nằm ở đâu
+    }),
+  );
+};
+
 const ChatWindowBody = () => {
   const {
     activeConversationId,
@@ -54,6 +75,7 @@ const ChatWindowBody = () => {
   // lấy những tin nhắn thuộc cuộc hội thoại đang active và tìm cuộc hội thoại đang mở
   const messages = allMessages[activeConversationId!]?.items ?? [];
   const reversedMessages = [...messages].reverse();
+  const newestId = messages[messages.length - 1]?._id;
   const hasMore = allMessages[activeConversationId!]?.hasMore ?? false;
   // đang xem đoạn tin cũ (nhảy tới từ kết quả tìm kiếm): phía dưới còn tin mới hơn chưa tải
   const hasNewer = allMessages[activeConversationId!]?.hasNewer ?? false;
@@ -133,13 +155,7 @@ const ChatWindowBody = () => {
       return;
     }
 
-    sessionStorage.setItem(
-      key,
-      JSON.stringify({
-        scrollTop: container.scrollTop, // vị trí cuộn hiện tại
-        scrollHeight: container.scrollHeight, // tổng chiều cao có thể cuộn
-      }),
-    );
+    saveScroll(container, key, newestId);
   };
 
   // Kéo lên xa khỏi cuối thì hiện nút mũi tên (giống Messenger).
@@ -159,37 +175,34 @@ const ChatWindowBody = () => {
     updateScrollButton();
   };
 
-  // Vừa tải thêm tin mới hơn (nối vào phía DƯỚI) → giữ nguyên chỗ đang đọc.
+  // Có tin được thêm vào phía DƯỚI → giữ nguyên chỗ đang đọc. Có 2 trường hợp:
+  // - đang xem đoạn tin cũ, kéo xuống nên vừa tải thêm tin mới hơn
+  // - đang kéo lên xa (nút mũi tên đang hiện) để đọc tin cũ mà có tin mới, nhất là vừa có mạng
+  //   lại, tải bù 1 lúc nhiều tin. Còn đang ở gần cuối thì thôi, để thấy luôn tin mới
   // Khung chat xếp ngược (flex-col-reverse) nên scrollTop tính từ DƯỚI lên:
   // thêm tin ở dưới mà không chỉnh gì thì đoạn đang đọc bị đẩy lên, mất chỗ đang đọc.
-  // Vị trí lưu ở sessionStorage là của ngay trước khi thêm tin, có kèm scrollHeight
-  // (chiều cao lúc đó) → chiều cao tăng thêm bao nhiêu thì trừ scrollTop đi bấy nhiêu.
+  // Lấy tin mới nhất LÚC CUỘN GẦN NHẤT làm mốc: khi đó đã lưu nó nằm ở đâu (saveScroll),
+  // giờ nó bị đẩy đi bao nhiêu px thì cuộn bù lại bấy nhiêu.
   // Rồi lưu lại vị trí mới, để effect khôi phục ngay bên dưới không kéo về chỗ cũ
   useLayoutEffect(() => {
     const container = containerRef.current;
-    if (
-      !container ||
-      !loadingNewerRef.current ||
-      loadingNewerRef.current !== activeConversationId
-    ) {
-      return;
-    }
-
     const item = sessionStorage.getItem(key);
-    if (!item) return;
+    if (!container || !item) return;
 
     const saved = JSON.parse(item);
-    container.scrollTop =
-      saved.scrollTop - (container.scrollHeight - saved.scrollHeight);
+    const offset = getRowOffset(container, saved.newestId);
+    // không có gì mới ở dưới, hoặc vừa thay cả danh sách nên không còn tin làm mốc
+    if (saved.newestId === newestId || offset === null) return;
 
-    sessionStorage.setItem(
-      key,
-      JSON.stringify({
-        scrollTop: container.scrollTop,
-        scrollHeight: container.scrollHeight,
-      }),
-    );
-  }, [messages.length, activeConversationId, key]);
+    const isLoadingNewer =
+      !!loadingNewerRef.current &&
+      loadingNewerRef.current === activeConversationId;
+    const isFarFromBottom = -saved.scrollTop > SCROLL_BUTTON_OFFSET;
+    if (!isLoadingNewer && !isFarFromBottom) return;
+
+    container.scrollTop += offset - saved.newestOffset;
+    saveScroll(container, key, newestId);
+  }, [messages.length, newestId, activeConversationId, key]);
 
   // cuộn đến vị trí đã lưu trong session storage khi component render
   useLayoutEffect(() => {

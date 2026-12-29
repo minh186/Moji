@@ -17,6 +17,7 @@ const REFRESH_AFTER_HIDDEN_MS = 30 * 1000;
 const ChatAppPage = () => {
   const userId = useAuthStore((s) => s.user?._id);
   const fetchConversations = useChatStore((s) => s.fetchConversations);
+  const refreshOpenChat = useChatStore((s) => s.refreshOpenChat);
 
   // Luôn lấy danh sách cuộc trò chuyện mới từ server mỗi lần mở app (kể cả F5).
   // Trước đây chỉ lấy lúc đăng nhập, còn F5 thì dùng bản lưu trong localStorage.
@@ -33,7 +34,8 @@ const ChatAppPage = () => {
   }, [userId, initE2ee]);
 
   // Safari tạm dừng tab nền → socket rớt, tin nhắn / nhóm mới trong lúc đó bị lỡ.
-  // Quay lại app sau một lúc thì tải lại danh sách cho đúng.
+  // Quay lại app sau một lúc thì tải lại danh sách và đoạn chat đang mở cho đúng, không chờ
+  // socket (socket có khi gần 1 phút sau mới biết mình đã rớt, rồi mới kết nối lại và tải bù).
   useEffect(() => {
     let hiddenAt = 0;
     const onVisibilityChange = () => {
@@ -42,7 +44,10 @@ const ChatAppPage = () => {
         return;
       }
       if (hiddenAt && Date.now() - hiddenAt >= REFRESH_AFTER_HIDDEN_MS) {
-        if (useAuthStore.getState().user) fetchConversations();
+        if (useAuthStore.getState().user) {
+          fetchConversations();
+          refreshOpenChat();
+        }
       }
       hiddenAt = 0;
     };
@@ -50,7 +55,7 @@ const ChatAppPage = () => {
     document.addEventListener("visibilitychange", onVisibilityChange);
     return () =>
       document.removeEventListener("visibilitychange", onVisibilityChange);
-  }, [fetchConversations]);
+  }, [fetchConversations, refreshOpenChat]);
 
   return (
     <SidebarProvider>

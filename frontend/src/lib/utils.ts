@@ -76,6 +76,25 @@ export const formatMessageTime = (date: Date) => {
   }
 };
 
+export const wait = (ms: number) =>
+  new Promise<void>((resolve) => setTimeout(resolve, ms));
+
+// Gọi API lấy dữ liệu, bị lỗi thì thử lại (tối đa 3 lần). Mạng vừa có lại hay chập chờn vài
+// giây đầu, gọi đúng 1 lần mà trượt thì dữ liệu thiếu mãi tới khi F5.
+// Chỉ dùng cho API ĐỌC dữ liệu (gọi mấy lần cũng như nhau), không dùng để gửi tin nhắn
+export const withRetry = async <T>(getData: () => Promise<T>): Promise<T> => {
+  for (let attempt = 1; ; attempt++) {
+    try {
+      return await getData();
+    } catch (error) {
+      const status = axios.isAxiosError(error) && error.response?.status;
+      // server đã từ chối rõ ràng (vd không còn trong nhóm) thì hỏi lại cũng vậy
+      if (attempt === 3 || (status && status < 500)) throw error;
+      await wait(attempt * 1000);
+    }
+  }
+};
+
 // Lấy câu báo lỗi backend trả về (vd: "Chỉ người tạo nhóm mới có quyền..."),
 // không có thì dùng câu mặc định
 export const getErrorMessage = (error: unknown, fallback: string) => {

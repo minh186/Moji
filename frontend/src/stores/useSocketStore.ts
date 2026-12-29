@@ -12,6 +12,7 @@ import { toast } from "sonner";
 import { findAiBot } from "@/lib/conversation";
 import { authService } from "@/services/authService";
 import { useE2eeStore } from "./useE2eeStore";
+import { wait } from "@/lib/utils";
 
 // đường dẫn để socket connect lên server
 const baseUrl = import.meta.env.VITE_SOCKET_URL;
@@ -38,15 +39,38 @@ let socketAuthRetries = 0;
 // Nếu 2 tin tới sát nhau mà xử lý song song, tin sau có thể giải mã xong trước
 // → hiện sai thứ tự. Nên xếp hàng: xong việc trước mới làm việc sau.
 let socketQueue: Promise<void> = Promise.resolve();
+const runInOrder = (job: () => Promise<void> | void) => {
+  socketQueue = socketQueue
+    .then(job)
+    .catch((error) => console.error("Lỗi khi xử lý sự kiện socket", error));
+};
 const inOrder =
   // eslint-disable-next-line @typescript-eslint/no-explicit-any -- payload socket.io không có kiểu
   (handler: (payload: any) => Promise<void> | void) =>
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    (payload: any) => {
-      socketQueue = socketQueue
-        .then(() => handler(payload))
-        .catch((error) => console.error("Lỗi khi xử lý sự kiện socket", error));
-    };
+    (payload: any) =>
+      runInOrder(() => handler(payload));
+
+// ─── Tải bù sau khi rớt mạng ─────────────────────────────────────────────────
+// Socket giống như nghe radio: mất sóng lúc nào là lỡ đoạn đó, server không phát lại.
+// Có mạng lại thì phải tự gọi API hỏi xem trong lúc đó đã có gì mới.
+//
+// Việc này cũng xếp hàng chung với tin nhắn: tin nào tới trong lúc đang tải bù thì chờ tải
+// xong mới xử lý. Nếu không, danh sách vừa tải (server chụp từ TRƯỚC khi có tin đó) sẽ đè lên
+// → sidebar quay lại hiện tin cũ hơn.
+const SYNC_MAX_WAIT_MS = 5000; // API bị treo thì chỉ bắt tin mới chờ chừng này
+let latestSync = 0;
+const syncMissedEvents = () => {
+  const thisSync = ++latestSync;
+  runInOrder(() => {
+    // chưa tới lượt mà đã rớt mạng rồi nối lại lần nữa → để lần mới nhất tải là đủ
+    if (thisSync !== latestSync) return;
+    return Promise.race([
+      useChatStore.getState().syncWithServer(),
+      wait(SYNC_MAX_WAIT_MS),
+    ]);
+  });
+};
 
 export const useSocketStore = create<SocketState>((set, get) => ({
   socket: null,
@@ -78,19 +102,22 @@ export const useSocketStore = create<SocketState>((set, get) => ({
     set({ socket });
 
     // thêm sự kiện connect
-    let hasConnectedBefore = false;
+    let mayHaveMissed = false; // đã có lúc mất kết nối → có thể đã lỡ tin nhắn
     socket.on("connect", () => {
       socketAuthRetries = 0;
       console.log("Đã kết nối với socket");
 
-      // Kết nối LẠI sau khi rớt mạng: trong lúc đó có thể đã lỡ thông báo khóa mã hóa đổi,
-      // tin bị thu hồi... → kiểm tra lại khóa, giải mã lại, làm lại chỉ mục tìm kiếm
       const userId = useAuthStore.getState().user?._id;
-      if (hasConnectedBefore && userId) {
+      if (mayHaveMissed && userId) {
+        // tin mới, tin bị thu hồi, nhóm mới, ai đã thoát app...
+        syncMissedEvents();
+        // khóa mã hóa có thể đã đổi ở máy khác → kiểm tra lại khóa, giải mã lại
         useE2eeStore.getState().init(userId);
-        useChatStore.getState().refreshLastActive(); // ai đã thoát app trong lúc đó
       }
-      hasConnectedBefore = true;
+      mayHaveMissed = false;
+    });
+    socket.on("disconnect", () => {
+      mayHaveMissed = true;
     });
 
     // Kết nối lỗi. Có 2 trường hợp:
@@ -100,6 +127,7 @@ export const useSocketStore = create<SocketState>((set, get) => ({
     //   kết nối lại bằng token cũ). Socket.io sẽ không tự thử lại nữa → không nhận được
     //   tin nhắn realtime cho tới khi F5. Nên xin token mới rồi kết nối lại.
     socket.on("connect_error", async () => {
+      mayHaveMissed = true; // kể cả lần kết nối đầu tiên lúc mở app
       if (socket.active) return;
       if (socketAuthRetries >= MAX_SOCKET_AUTH_RETRIES) return;
       socketAuthRetries += 1;
@@ -121,9 +149,12 @@ export const useSocketStore = create<SocketState>((set, get) => ({
     });
 
     // có người vừa thoát app (đóng hết các tab) → "Vừa hoạt động", "Hoạt động 5 phút trước"...
-    socket.on("user-offline", ({ userId, lastActiveAt }) => {
-      useChatStore.getState().setLastActive({ [userId]: lastActiveAt });
-    });
+    socket.on(
+      "user-offline",
+      inOrder(({ userId, lastActiveAt }) =>
+        useChatStore.getState().setLastActive(userId, lastActiveAt),
+      ),
+    );
 
     // new message
     socket.on(
@@ -240,9 +271,10 @@ export const useSocketStore = create<SocketState>((set, get) => ({
     // ── Profile updated (contact đã cập nhật thông tin cá nhân) ─────────────
     // Backend emit tới personal room của từng contact sau khi user save profile
     // Payload: { userId, displayName, bio, phone, avatarUrl }
-    socket.on("profile-updated", (payload) => {
-      useChatStore.getState().updateParticipant(payload);
-    });
+    socket.on(
+      "profile-updated",
+      inOrder((payload) => useChatStore.getState().updateParticipant(payload)),
+    );
 
     // ── Menu chức năng của cuộc trò chuyện ───────────────────────────────────
     // Tên nhóm / thành viên / biệt danh thay đổi → cập nhật cho mọi thành viên.

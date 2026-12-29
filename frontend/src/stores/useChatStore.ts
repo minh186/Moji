@@ -15,6 +15,10 @@ import {
   removeFromLocalSearch,
   searchLocally,
 } from "@/lib/localSearch";
+import { withRetry } from "@/lib/utils";
+
+// các tin đã tải của 1 đoạn chat, kèm mốc để tải tiếp
+type MessageList = ChatState["messages"][string];
 
 // ─── Nhảy tới tin nhắn (bấm vào kết quả tìm kiếm) ────────────────────────────
 // Bình thường khung chat có các tin MỚI NHẤT, kéo lên thì tải thêm tin cũ hơn.
@@ -79,6 +83,10 @@ let latestRefresh = 0;
 // gọi lại tải và nối thêm 1 trang giống nhau thì mỗi tin hiện 5 lần → dùng chung 1 lần tải
 const loadingPages = new Map<string, Promise<void>>();
 
+// mốc để tải tiếp tin cũ hơn ("" = chưa tải lần nào, null = đã hết tin cũ)
+const getOlderCursor = (list?: MessageList) =>
+  list?.nextCursor === undefined ? "" : list.nextCursor;
+
 // Tính hasNewer + newerCursor cho danh sách vừa tải về. Thường thì làm theo server
 // (newerCursor = null nghĩa là đã tới tin mới nhất). Nhưng nếu có tin mới tới ĐÚNG LÚC
 // đang tải thì addMessage đã bỏ qua tin đó (vì lúc đó còn đang xem đoạn tin cũ).
@@ -103,6 +111,65 @@ const getNewerState = (
       new Date(newest.createdAt).getTime();
 
   return { hasNewer: missed, newerCursor: missed ? newest.createdAt : null };
+};
+
+// ─── Tải bù sau khi rớt mạng (refreshOpenChat) ───────────────────────────────
+// Lúc tải lại đoạn chat đang mở: lấy đúng bằng số tin đang hiện, nhưng ít nhất 20 (như 1 trang
+// bình thường) và nhiều nhất 100 (đã kéo lên xem cả nghìn tin thì cũng không tải lại hết)
+const REFRESH_MIN = 20;
+const REFRESH_MAX = 100;
+
+const sentAt = (message: Message) => new Date(message.createdAt).getTime();
+
+// Ghép trang tin MỚI NHẤT vừa tải lại vào danh sách đang hiện.
+// newestBefore: tin mới nhất đang có trước khi tải
+const mergeLatestPage = (
+  current: MessageList,
+  page: Message[],
+  cursor: string | undefined,
+  newestBefore: Message | undefined,
+): MessageList => {
+  if (page.length === 0) return current;
+
+  // Lỡ quá nhiều tin: cả trang vừa tải đều mới hơn tin cuối đang có, tức là ở giữa còn tin
+  // chưa tải. Ghép vào thì khung chat bị hổng 1 đoạn mà không ai biết → bỏ các tin cũ đi,
+  // chỉ dùng trang mới. Kéo lên sẽ tải tiếp từ đó như bình thường
+  const pageStart = sentAt(page[0]);
+  const hasGap = !newestBefore || pageStart > sentAt(newestBefore);
+  const kept = hasGap
+    ? current.items.filter((m) => sentAt(m) > pageStart)
+    : current.items;
+
+  // Mỗi tin chỉ giữ 1 bản: bản vừa tải (có thể đã thu hồi, có thêm cảm xúc...), trừ khi bản
+  // đang có còn mới hơn (vd mình vừa thả cảm xúc đúng lúc đang tải)
+  const byId = new Map(kept.map((m) => [m._id, m]));
+  for (const message of page) {
+    if (!isOlder(message, byId.get(message._id))) {
+      byId.set(message._id, message);
+    }
+  }
+
+  return {
+    ...current,
+    items: [...byId.values()].sort((a, b) => sentAt(a) - sentAt(b)),
+    ...(hasGap && { hasMore: !!cursor, nextCursor: cursor ?? null }),
+  };
+};
+
+// Các đoạn chat (không mở) đang giữ sẵn tin mà thiếu tin cuối của server, tức là đã lỡ tin
+// → quên đi, lúc mở sẽ tải lại từ server
+const forgetOutdated = (
+  { messages, activeConversationId }: ChatState,
+  conversations: Conversation[],
+) => {
+  const kept = { ...messages };
+  for (const { _id, lastMessage } of conversations) {
+    if (!lastMessage || !kept[_id] || _id === activeConversationId) continue;
+    if (!kept[_id].items.some((m) => m._id === lastMessage._id)) {
+      delete kept[_id];
+    }
+  }
+  return kept;
 };
 
 // ─── "Đang nhập..." ──────────────────────────────────────────────────────────
@@ -192,15 +259,20 @@ export const useChatStore = create<ChatState>()(
           // đã có danh sách (tải lại ngầm khi quay lại app) thì không hiện skeleton,
           // tránh sidebar nháy trống rồi hiện lại
           if (get().conversations.length === 0) set({ convoLoading: true });
-          const { conversations: fetched } =
-            await chatService.fetchConversations();
+          const { conversations: fetched } = await withRetry(
+            chatService.fetchConversations,
+          );
           // giải mã dòng xem trước của các chat có tin cuối đã mã hóa
           const conversations = await e2ee().decryptConversations(fetched);
 
-          set({ conversations, convoLoading: false });
+          set((state) => ({
+            conversations,
+            convoLoading: false,
+            messages: forgetOutdated(state, conversations),
+          }));
 
           // lấy (hoặc tạo lần đầu) cuộc trò chuyện với Moji AI
-          useAiStore.getState().fetchAiConversation();
+          await useAiStore.getState().fetchAiConversation();
         } catch (error) {
           console.error("Lỗi xảy ra khi fetchConversations:", error);
           set({ convoLoading: false });
@@ -214,9 +286,7 @@ export const useChatStore = create<ChatState>()(
         if (!convoId) return;
 
         // lấy dữ liệu tin nhắn của cuộc trò chuyện hiện tại
-        const current = messages?.[convoId];
-        const nextCursor =
-          current?.nextCursor === undefined ? "" : current?.nextCursor;
+        const nextCursor = getOlderCursor(messages[convoId]);
 
         // nếu hết tin nhắn cũ thì dừng lại, tranh lấy trùng tin nhắn
         if (nextCursor === null) return;
@@ -226,13 +296,20 @@ export const useChatStore = create<ChatState>()(
 
           // gọi api để lấy tin nhắn mới
           try {
-            const { messages: fetched, cursor } =
-              await chatService.fetchMessages(convoId, nextCursor);
+            const { messages: fetched, cursor } = await withRetry(() =>
+              chatService.fetchMessages(convoId, nextCursor),
+            );
 
             // giải mã tin đã mã hóa (nếu có), rồi đánh dấu tin nào là của mình
             const processed = await prepareMessages(fetched);
 
             set((state) => {
+              // trong lúc tải, danh sách đã được thay bằng danh sách khác (vd tải bù sau khi
+              // rớt mạng) → trang này không còn nối liền với danh sách đó, bỏ đi
+              if (getOlderCursor(state.messages[convoId]) !== nextCursor) {
+                return state;
+              }
+
               // lấy danh sách tin nhắn cũ
               const prev = state.messages[convoId]?.items ?? [];
               // nối thêm tin mới vào đầu danh sách (bỏ tin đã có sẵn)
@@ -399,6 +476,9 @@ export const useChatStore = create<ChatState>()(
           // nếu client chưa có tin nhắn nào thì fetch tin nhắn cũ trước
           if (prevItems.length === 0) {
             await fetchMessages(message.conversationId);
+            // vẫn chưa tải được (API lỗi): bỏ qua, lúc mở đoạn chat sẽ tải đủ. Nếu thêm mỗi tin
+            // này thì đoạn chat chỉ hiện đúng 1 tin, kéo lên cũng không có tin cũ
+            if (!get().messages[convoId]) return;
             prevItems = get().messages[convoId]?.items ?? [];
           }
 
@@ -657,6 +737,64 @@ export const useChatStore = create<ChatState>()(
       },
       clearJumpTarget: () => set({ jumpTarget: null }),
 
+      // ── Tải bù những gì đã lỡ lúc mất kết nối ─────────────────────────────
+      // Đoạn chat đang mở: thêm tin bị lỡ, cập nhật tin vừa bị thu hồi, thả cảm xúc, ghim...
+      refreshOpenChat: async () => {
+        const { activeConversationId: convoId, messages } = get();
+        if (!convoId) return;
+        get().fetchPinnedMessages(convoId);
+
+        const loaded = messages[convoId];
+        // bấm mở đúng lúc rớt mạng nên chưa có tin nào → tải như lúc mới mở
+        if (!loaded) return get().fetchMessages(convoId);
+        // đang xem đoạn tin cũ: kéo xuống (hoặc bấm nút mũi tên) vẫn tải được tin mới hơn
+        if (loaded.hasNewer) return;
+
+        try {
+          const limit = Math.min(
+            Math.max(loaded.items.length, REFRESH_MIN),
+            REFRESH_MAX,
+          );
+          const { messages: fetched, cursor } = await withRetry(() =>
+            chatService.fetchMessages(convoId, "", limit),
+          );
+          const page = await prepareMessages(fetched);
+
+          set((state) => {
+            const current = state.messages[convoId];
+            // trong lúc tải đã nhảy sang xem đoạn tin cũ → bỏ kết quả này
+            if (!current || current.hasNewer) return state;
+
+            return {
+              messages: {
+                ...state.messages,
+                [convoId]: mergeLatestPage(
+                  current,
+                  page,
+                  cursor,
+                  loaded.items[loaded.items.length - 1],
+                ),
+              },
+            };
+          });
+        } catch (error) {
+          console.error("Lỗi xảy ra khi tải lại đoạn chat đang mở", error);
+        }
+      },
+      // Gọi khi socket kết nối lại (useSocketStore)
+      syncWithServer: async () => {
+        // Các đoạn chat không mở: chỉ cần quên tin đã tải, lúc bấm vào sẽ tải lại từ server
+        set(({ activeConversationId: openId, messages }) => ({
+          messages:
+            openId && messages[openId] ? { [openId]: messages[openId] } : {},
+        }));
+
+        await Promise.all([
+          get().fetchConversations(),
+          get().refreshOpenChat(),
+        ]);
+      },
+
       applyConversationUpdate: (payload) => {
         set((state) => ({
           conversations: state.conversations.map((c) =>
@@ -707,34 +845,19 @@ export const useChatStore = create<ChatState>()(
       },
 
       // ── Giờ hoạt động gần nhất ("Hoạt động 5 phút trước") ──
-      setLastActive: (times) => {
+      setLastActive: (userId, lastActiveAt) => {
         set((state) => ({
           conversations: state.conversations.map((c) =>
-            c.participants.some((p) => times[p._id])
+            c.participants.some((p) => p._id === userId)
               ? {
                   ...c,
-                  participants: c.participants.map((p) => ({
-                    ...p,
-                    lastActiveAt: times[p._id] ?? p.lastActiveAt,
-                  })),
+                  participants: c.participants.map((p) =>
+                    p._id === userId ? { ...p, lastActiveAt } : p,
+                  ),
                 }
               : c,
           ),
         }));
-      },
-      refreshLastActive: async () => {
-        try {
-          const { conversations } = await chatService.fetchConversations();
-          const participants = conversations.flatMap((c) => c.participants);
-          // chỉ lấy giờ hoạt động, không thay cả danh sách chat đang hiện
-          get().setLastActive(
-            Object.fromEntries(
-              participants.map((p) => [p._id, p.lastActiveAt]),
-            ),
-          );
-        } catch (error) {
-          console.error("Lỗi xảy ra khi refreshLastActive", error);
-        }
       },
 
       // ── "Đang nhập..." ──
@@ -836,7 +959,9 @@ export const useChatStore = create<ChatState>()(
       fetchPinnedMessages: async (conversationId) => {
         try {
           const list = await prepareMessages(
-            await chatService.fetchPinnedMessages(conversationId),
+            await withRetry(() =>
+              chatService.fetchPinnedMessages(conversationId),
+            ),
           );
           set((state) => ({
             pinnedMessages: {
@@ -975,6 +1100,7 @@ export const useChatStore = create<ChatState>()(
                 : m;
             });
 
+          const oldConvos = new Map(state.conversations.map((c) => [c._id, c]));
           const freshConvos = new Map(conversations.map((c) => [c._id, c]));
           const messages = { ...current.messages };
           for (const [id, items] of messageLists) {
@@ -995,7 +1121,8 @@ export const useChatStore = create<ChatState>()(
           return {
             conversations: current.conversations.map((c) => {
               const f = freshConvos.get(c._id);
-              return f && f.lastMessage?._id === c.lastMessage?._id
+              // tin cuối đã thay đổi (có tin mới, vừa bị thu hồi...) → giữ bản đang có
+              return f && c.lastMessage === oldConvos.get(c._id)?.lastMessage
                 ? { ...c, lastMessage: f.lastMessage }
                 : c;
             }),
