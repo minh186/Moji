@@ -6,6 +6,13 @@ import { persist } from "zustand/middleware";
 import { useAuthStore } from "./useAuthStore";
 import { useSocketStore } from "./useSocketStore";
 import { useAiStore } from "./useAiStore";
+import { useE2eeStore } from "./useE2eeStore";
+import { ENCRYPTED_PREVIEW } from "@/lib/e2ee";
+import {
+  clearLocalSearch,
+  removeFromLocalSearch,
+  searchLocally,
+} from "@/lib/localSearch";
 
 // ─── Nhảy tới tin nhắn (bấm vào kết quả tìm kiếm) ────────────────────────────
 // Bình thường khung chat có các tin MỚI NHẤT, kéo lên thì tải thêm tin cũ hơn.
@@ -18,6 +25,23 @@ const markOwn = (messages: Message[]) => {
   const { user } = useAuthStore.getState();
   return messages.map((m) => ({ ...m, isOwn: m.senderId === user?._id }));
 };
+
+// ─── Mã hóa đầu cuối ─────────────────────────────────────────────────────────
+// Tin từ server / socket đi qua đây trước khi vào store: tin đã mã hóa được giải mã
+// ngay trên máy và điền chữ thật vào content. Nhờ vậy các component (MessageItem,
+// trích dẫn, thanh ghim, tìm kiếm...) vẫn chỉ cần đọc content như tin thường.
+const e2ee = () => useE2eeStore.getState();
+const prepareMessages = async (messages: Message[]) =>
+  markOwn(await e2ee().decryptMessages(messages));
+
+// Lần giải mã lại gần nhất (refreshDecryption). Khóa đổi 2 lần liền nhau thì chỉ lấy
+// kết quả của lần sau, lần trước xong muộn hơn cũng không đè lên
+let latestRefresh = 0;
+
+// Các trang tin nhắn đang tải: "id đoạn chat|cursor" → lần tải đó.
+// 5 tin tới liền nhau vào 1 đoạn chat chưa mở thì cả 5 đều gọi fetchMessages. Nếu mỗi lần
+// gọi lại tải và nối thêm 1 trang giống nhau thì mỗi tin hiện 5 lần → dùng chung 1 lần tải
+const loadingPages = new Map<string, Promise<void>>();
 
 // Tính hasNewer + newerCursor cho danh sách vừa tải về. Thường thì làm theo server
 // (newerCursor = null nghĩa là đã tới tin mới nhất). Nhưng nếu có tin mới tới ĐÚNG LÚC
@@ -131,7 +155,10 @@ export const useChatStore = create<ChatState>()(
           // đã có danh sách (tải lại ngầm khi quay lại app) thì không hiện skeleton,
           // tránh sidebar nháy trống rồi hiện lại
           if (get().conversations.length === 0) set({ convoLoading: true });
-          const { conversations } = await chatService.fetchConversations();
+          const { conversations: fetched } =
+            await chatService.fetchConversations();
+          // giải mã dòng xem trước của các chat có tin cuối đã mã hóa
+          const conversations = await e2ee().decryptConversations(fetched);
 
           set({ conversations, convoLoading: false });
 
@@ -144,7 +171,6 @@ export const useChatStore = create<ChatState>()(
       },
       fetchMessages: async (conversationId) => {
         const { activeConversationId, messages } = get();
-        const { user } = useAuthStore.getState();
 
         const convoId = conversationId ?? activeConversationId;
 
@@ -158,46 +184,57 @@ export const useChatStore = create<ChatState>()(
         // nếu hết tin nhắn cũ thì dừng lại, tranh lấy trùng tin nhắn
         if (nextCursor === null) return;
 
-        set({ messageLoading: true });
+        const loadPage = async () => {
+          set({ messageLoading: true });
 
-        // gọi api để lấy tin nhắn mới
-        try {
-          const { messages: fetched, cursor } = await chatService.fetchMessages(
-            convoId,
-            nextCursor,
-          );
+          // gọi api để lấy tin nhắn mới
+          try {
+            const { messages: fetched, cursor } =
+              await chatService.fetchMessages(convoId, nextCursor);
 
-          const processed = fetched.map((m) => ({
-            ...m,
-            isOwn: m.senderId === user?._id, // kiểm tra có phải tin nhắn của người gửi không
-          }));
+            // giải mã tin đã mã hóa (nếu có), rồi đánh dấu tin nào là của mình
+            const processed = await prepareMessages(fetched);
 
-          set((state) => {
-            // lấy danh sách tin nhắn cũ
-            const prev = state.messages[convoId]?.items ?? [];
-            // nối thêm tin mới vào đầu danh sách
-            const merged =
-              prev.length > 0 ? [...processed, ...prev] : processed;
+            set((state) => {
+              // lấy danh sách tin nhắn cũ
+              const prev = state.messages[convoId]?.items ?? [];
+              // nối thêm tin mới vào đầu danh sách (bỏ tin đã có sẵn)
+              const loadedIds = new Set(prev.map((m) => m._id));
+              const merged = [
+                ...processed.filter((m) => !loadedIds.has(m._id)),
+                ...prev,
+              ];
 
-            // trả về object cập nhật state (giữ nguyên các cuộc trò chuyện khác và ghi đè cuộc trò chuyện hiện tại)
-            return {
-              messages: {
-                ...state.messages,
-                [convoId]: {
-                  // giữ các field khác (vd hasNewer khi đang xem đoạn tin cũ)
-                  ...state.messages[convoId],
-                  items: merged,
-                  hasMore: !!cursor, // flag kiểm tra còn load được không
-                  nextCursor: cursor ?? null, // con trỏ cho lần load kế tiếp
+              // trả về object cập nhật state (giữ nguyên các cuộc trò chuyện khác và ghi đè cuộc trò chuyện hiện tại)
+              return {
+                messages: {
+                  ...state.messages,
+                  [convoId]: {
+                    // giữ các field khác (vd hasNewer khi đang xem đoạn tin cũ)
+                    ...state.messages[convoId],
+                    items: merged,
+                    hasMore: !!cursor, // flag kiểm tra còn load được không
+                    nextCursor: cursor ?? null, // con trỏ cho lần load kế tiếp
+                  },
                 },
-              },
-            };
-          });
-        } catch (error) {
-          console.error("Lỗi xảy ra khi fetchMessages:", error);
-        } finally {
-          set({ messageLoading: false });
+              };
+            });
+          } catch (error) {
+            console.error("Lỗi xảy ra khi fetchMessages:", error);
+          } finally {
+            set({ messageLoading: false });
+          }
+        };
+
+        // trang này đang được tải rồi thì chờ chung, không tải thêm lần nữa
+        const pageKey = `${convoId}|${nextCursor}`;
+        if (!loadingPages.has(pageKey)) {
+          loadingPages.set(
+            pageKey,
+            loadPage().finally(() => loadingPages.delete(pageKey)),
+          );
         }
+        return loadingPages.get(pageKey);
       },
       sendDirectMessage: async (
         recipientId,
@@ -211,14 +248,37 @@ export const useChatStore = create<ChatState>()(
           // Ưu tiên cuộc trò chuyện được truyền vào: gửi nhiều file mất thời gian,
           // lúc gửi xong người dùng có thể đã mở cuộc trò chuyện khác
           const convoId = conversationId ?? get().activeConversationId;
-          await chatService.sendDirectMessage(
-            recipientId,
-            content,
-            imgUrl,
-            convoId || undefined,
-            attachment,
-            replyToId,
-          );
+          const text = content?.trim() ?? "";
+
+          // Mã hóa đầu cuối: có chữ thì mã hóa trên máy trước khi gửi.
+          // encrypted = null: mình hoặc người nhận chưa bật mã hóa → gửi chữ thường như cũ
+          const send = async () => {
+            const encrypted = text
+              ? await e2ee().encryptForPeer(recipientId, text)
+              : null;
+            await chatService.sendDirectMessage(
+              recipientId,
+              encrypted ? "" : content, // đã mã hóa thì KHÔNG gửi kèm chữ thường
+              imgUrl,
+              convoId || undefined,
+              attachment,
+              replyToId,
+              encrypted,
+            );
+          };
+
+          try {
+            await send();
+          } catch (error) {
+            // server báo khóa của mình / người nhận vừa đổi (hoặc họ vừa bật mã hóa)
+            // → cập nhật khóa, mã hóa lại và gửi thêm 1 lần
+            const shouldRetry = await e2ee().handleSendError(
+              error,
+              recipientId,
+            );
+            if (!shouldRetry) throw error;
+            await send();
+          }
 
           // sau khi gửi tin nhắn mới thì reset lại danh sách đã đọc của hội thoại
           set((state) => ({
@@ -230,7 +290,9 @@ export const useChatStore = create<ChatState>()(
           // đang xem đoạn tin cũ → quay về tin mới nhất để thấy tin vừa gửi
           // (lỗi thì thôi, tin nhắn vẫn đã gửi được)
           if (convoId && get().messages[convoId]?.hasNewer) {
-            get().jumpToLatest(convoId).catch(() => {});
+            get()
+              .jumpToLatest(convoId)
+              .catch(() => {});
           }
         } catch (error) {
           console.error("Lỗi xảy ra khi gửi direct message:", error);
@@ -262,7 +324,9 @@ export const useChatStore = create<ChatState>()(
 
           // đang xem đoạn tin cũ → quay về tin mới nhất để thấy tin vừa gửi
           if (get().messages[conversationId]?.hasNewer) {
-            get().jumpToLatest(conversationId).catch(() => {});
+            get()
+              .jumpToLatest(conversationId)
+              .catch(() => {});
           }
         } catch (error) {
           console.error("Lỗi xảy ra khi gửi group message:", error);
@@ -277,6 +341,11 @@ export const useChatStore = create<ChatState>()(
           message.isOwn = message.senderId === user?._id;
 
           const convoId = message.conversationId;
+
+          // Đoạn chat chưa có trên sidebar (vd vừa đăng nhập, danh sách đang tải): bỏ qua,
+          // lúc mở đoạn chat sẽ tải đủ tin. Chưa biết đang chat với ai thì cũng chưa
+          // xác minh được người gửi của tin đã mã hóa
+          if (!get().conversations.some((c) => c._id === convoId)) return;
 
           // Đang xem đoạn tin cũ (nhảy tới từ kết quả tìm kiếm): chưa nối tin mới vào,
           // vì giữa đoạn tin cũ và tin mới còn nhiều tin chưa tải (sẽ bị hổng ở giữa).
@@ -403,6 +472,21 @@ export const useChatStore = create<ChatState>()(
       },
       searchMessages: async (conversationId, keyword, cursor) => {
         try {
+          // Chat 1-1 có thể có tin mã hóa: server không đọc được → tìm ngay trên máy.
+          // (chưa bật mã hóa thì để server tìm như cũ, nhanh hơn vì khỏi tải hết tin về)
+          const convo = get().conversations.find(
+            (c) => c._id === conversationId,
+          );
+          const { status } = e2ee();
+          const canDecrypt = status === "ready" || status === "locked";
+          if (convo?.type === "direct" && canDecrypt) {
+            return await searchLocally(
+              conversationId,
+              keyword,
+              cursor,
+              e2ee().decryptMessages,
+            );
+          }
           return await chatService.searchMessages(
             conversationId,
             keyword,
@@ -428,7 +512,7 @@ export const useChatStore = create<ChatState>()(
               conversationId,
               messageId,
             );
-            const items = markOwn(page.messages);
+            const items = await prepareMessages(page.messages);
 
             set((state) => ({
               messages: {
@@ -464,7 +548,7 @@ export const useChatStore = create<ChatState>()(
             conversationId,
             cursor,
           );
-          const newItems = markOwn(page.messages);
+          const newItems = await prepareMessages(page.messages);
 
           set((state) => {
             const current = state.messages[conversationId];
@@ -504,7 +588,7 @@ export const useChatStore = create<ChatState>()(
             conversationId,
             "",
           );
-          const items = markOwn(fetched);
+          const items = await prepareMessages(fetched);
 
           set((state) => ({
             messages: {
@@ -638,7 +722,10 @@ export const useChatStore = create<ChatState>()(
             message._id,
             nextEmoji,
           );
-          get().applyMessageUpdate({ message: updated, conversation: null });
+          await get().applyMessageUpdate({
+            message: updated,
+            conversation: null,
+          });
         } catch (error) {
           console.error("Lỗi xảy ra khi thả cảm xúc", error);
           throw error; // ném ra để component báo lỗi
@@ -648,7 +735,10 @@ export const useChatStore = create<ChatState>()(
       recallMessage: async (messageId) => {
         try {
           const updated = await chatService.recallMessage(messageId);
-          get().applyMessageUpdate({ message: updated, conversation: null });
+          await get().applyMessageUpdate({
+            message: updated,
+            conversation: null,
+          });
         } catch (error) {
           console.error("Lỗi xảy ra khi thu hồi tin nhắn", error);
           throw error;
@@ -660,7 +750,10 @@ export const useChatStore = create<ChatState>()(
           const updated = message.pinnedAt
             ? await chatService.unpinMessage(message._id)
             : await chatService.pinMessage(message._id);
-          get().applyMessageUpdate({ message: updated, conversation: null });
+          await get().applyMessageUpdate({
+            message: updated,
+            conversation: null,
+          });
         } catch (error) {
           console.error("Lỗi xảy ra khi ghim / bỏ ghim tin nhắn", error);
           throw error;
@@ -669,11 +762,13 @@ export const useChatStore = create<ChatState>()(
 
       fetchPinnedMessages: async (conversationId) => {
         try {
-          const list = await chatService.fetchPinnedMessages(conversationId);
+          const list = await prepareMessages(
+            await chatService.fetchPinnedMessages(conversationId),
+          );
           set((state) => ({
             pinnedMessages: {
               ...state.pinnedMessages,
-              [conversationId]: markOwn(list),
+              [conversationId]: list,
             },
           }));
         } catch (error) {
@@ -682,10 +777,15 @@ export const useChatStore = create<ChatState>()(
       },
 
       // Thay tin nhắn vừa thay đổi vào: khung chat, danh sách tin ghim, thanh "Đang trả lời"
-      applyMessageUpdate: ({ message, conversation }) => {
+      applyMessageUpdate: async ({ message: incoming, conversation }) => {
         const { user } = useAuthStore.getState();
+        // tin đã mã hóa: giải mã lại (vd vừa thả cảm xúc, server gửi lại cả tin)
+        const message = await e2ee().decryptMessage(incoming);
         const updated = { ...message, isOwn: message.senderId === user?._id };
         const convoId = message.conversationId;
+
+        // tin bị thu hồi → không còn tìm thấy trong tìm kiếm trên máy nữa
+        if (message.isRecalled) removeFromLocalSearch(message._id);
 
         set((state) => {
           // 1. khung chat (nếu đã tải đoạn chat này)
@@ -744,6 +844,7 @@ export const useChatStore = create<ChatState>()(
             lastMessage: {
               _id: lastMessage._id,
               content: lastMessage.content,
+              encrypted: lastMessage.encrypted ?? null,
               createdAt: lastMessage.createdAt,
               sender: {
                 _id: lastMessage.senderId,
@@ -753,6 +854,75 @@ export const useChatStore = create<ChatState>()(
             },
           });
         }
+      },
+
+      // ── Mã hóa đầu cuối: giải mã lại mọi thứ đang có trong store ──────────
+      // Gọi khi vừa nhập đúng PIN (tin đang hiện "Nhập mã PIN để xem" → hiện chữ thật),
+      // hoặc khi khóa trên máy bị bỏ (tin đang hiện chữ → hiện lại dòng khóa)
+      refreshDecryption: async () => {
+        const thisRefresh = ++latestRefresh;
+        clearLocalSearch();
+        const state = get();
+
+        const conversations = await e2ee().decryptConversations(
+          state.conversations,
+        );
+        const messageLists = await Promise.all(
+          Object.entries(state.messages).map(
+            async ([id, list]) =>
+              [id, await e2ee().decryptMessages(list.items)] as const,
+          ),
+        );
+        const pinnedLists = await Promise.all(
+          Object.entries(state.pinnedMessages).map(
+            async ([id, list]) =>
+              [id, await e2ee().decryptMessages(list)] as const,
+          ),
+        );
+
+        if (thisRefresh !== latestRefresh) return; // đã có lần giải mã lại mới hơn
+
+        // Trong lúc giải mã, store có thể đã đổi (tin mới tới, tải thêm tin cũ...)
+        // → chỉ thay đúng những tin vừa giải mã, theo id, giữ nguyên phần còn lại
+        set((current) => {
+          const byId = (list: Message[]) =>
+            new Map(list.map((m) => [m._id, m]));
+          const replace = (items: Message[], fresh: Map<string, Message>) =>
+            items.map((m) => {
+              const f = fresh.get(m._id);
+              return f && f.updatedAt === m.updatedAt
+                ? { ...f, isOwn: m.isOwn }
+                : m;
+            });
+
+          const freshConvos = new Map(conversations.map((c) => [c._id, c]));
+          const messages = { ...current.messages };
+          for (const [id, items] of messageLists) {
+            if (messages[id]) {
+              messages[id] = {
+                ...messages[id],
+                items: replace(messages[id].items, byId(items)),
+              };
+            }
+          }
+          const pinnedMessages = { ...current.pinnedMessages };
+          for (const [id, items] of pinnedLists) {
+            if (pinnedMessages[id]) {
+              pinnedMessages[id] = replace(pinnedMessages[id], byId(items));
+            }
+          }
+
+          return {
+            conversations: current.conversations.map((c) => {
+              const f = freshConvos.get(c._id);
+              return f && f.lastMessage?._id === c.lastMessage?._id
+                ? { ...c, lastMessage: f.lastMessage }
+                : c;
+            }),
+            messages,
+            pinnedMessages,
+          };
+        });
       },
 
       markAsSeen: async () => {
@@ -813,11 +983,10 @@ export const useChatStore = create<ChatState>()(
       createConversation: async (type, name, memberIds) => {
         try {
           set({ loading: true });
-          const conversation = await chatService.createConversation(
-            type,
-            name,
-            memberIds,
-          );
+          // (chat 1-1 đã có sẵn thì tin cuối có thể đã mã hóa → giải mã dòng xem trước)
+          const [conversation] = await e2ee().decryptConversations([
+            await chatService.createConversation(type, name, memberIds),
+          ]);
 
           get().addConvo(conversation);
 
@@ -836,7 +1005,19 @@ export const useChatStore = create<ChatState>()(
     }),
     {
       name: "chat-storage",
-      partialize: (state) => ({ conversations: state.conversations }),
+      // Lưu danh sách chat vào localStorage để mở app hiện ngay. Dòng xem trước của
+      // tin mã hóa KHÔNG lưu chữ thật (localStorage ai mở máy cũng đọc được),
+      // chỉ lưu dòng "🔒 Tin nhắn đã mã hóa"; mở app sẽ giải mã lại từ bản mã
+      partialize: (state) => ({
+        conversations: state.conversations.map((c) =>
+          c.lastMessage?.encrypted
+            ? {
+                ...c,
+                lastMessage: { ...c.lastMessage, content: ENCRYPTED_PREVIEW },
+              }
+            : c,
+        ),
+      }),
     },
   ),
 );

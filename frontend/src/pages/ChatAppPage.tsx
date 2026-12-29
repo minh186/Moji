@@ -8,6 +8,8 @@ import GroupCallWindow from "@/components/call/GroupCallWindow";
 import { useEffect } from "react";
 import { useAuthStore } from "@/stores/useAuthStore";
 import { useChatStore } from "@/stores/useChatStore";
+import { useE2eeStore } from "@/stores/useE2eeStore";
+import E2eeDialog from "@/components/e2ee/E2eeDialog";
 
 // rời app (ẩn tab / khoá màn hình) lâu hơn chừng này thì quay lại sẽ tải lại danh sách chat
 const REFRESH_AFTER_HIDDEN_MS = 30 * 1000;
@@ -23,6 +25,12 @@ const ChatAppPage = () => {
   useEffect(() => {
     if (userId) fetchConversations();
   }, [userId, fetchConversations]);
+
+  // Mã hóa đầu cuối: xem máy này đã có khóa chưa (chưa có thì hỏi mã PIN)
+  const initE2ee = useE2eeStore((s) => s.init);
+  useEffect(() => {
+    if (userId) initE2ee(userId);
+  }, [userId, initE2ee]);
 
   // Safari tạm dừng tab nền → socket rớt, tin nhắn / nhóm mới trong lúc đó bị lỡ.
   // Quay lại app sau một lúc thì tải lại danh sách cho đúng.
@@ -62,6 +70,9 @@ const ChatAppPage = () => {
       <CallWindow />
       <IncomingGroupCallDialog />
       <GroupCallWindow />
+
+      {/* mã hóa đầu cuối: tạo / nhập / đổi mã PIN */}
+      <E2eeDialog />
     </SidebarProvider>
   );
 };

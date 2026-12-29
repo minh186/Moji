@@ -25,6 +25,7 @@ interface MessageItemProps {
   selectedConvo: Conversation;
   lastMessageStatus: "delivered" | "seen";
   isHighlighted?: boolean; // vừa nhảy tới từ kết quả tìm kiếm → viền sáng quanh bubble
+  isUnencrypted?: boolean; // chat 1-1 đã mã hóa đầu cuối mà tin chữ này lại không (getE2eeNotes)
   aiBot?: Participant | null; // tài khoản Moji AI (để hiện tên, avatar khi AI trả lời trong nhóm)
 }
 
@@ -35,6 +36,7 @@ const MessageItem = ({
   selectedConvo,
   lastMessageStatus,
   isHighlighted = false,
+  isUnencrypted = false,
   aiBot,
 }: MessageItemProps) => {
   const [lightboxSrc, setLightboxSrc] = useState<string | null>(null);
@@ -273,7 +275,13 @@ const MessageItem = ({
                 {/* Text (nếu có) */}
                 {hasText && (
                   // whitespace-pre-wrap: giữ nguyên xuống dòng (câu trả lời của AI hay có nhiều dòng)
-                  <p className="text-sm leading-relaxed break-words whitespace-pre-wrap">
+                  // decryptError: tin mã hóa chưa đọc được → chữ nghiêng (nội dung là câu báo)
+                  <p
+                    className={cn(
+                      "text-sm leading-relaxed break-words whitespace-pre-wrap",
+                      message.decryptError && "italic opacity-80",
+                    )}
+                  >
                     {selectedConvo.type === "group"
                       ? // chat nhóm: tô đậm chữ "@Moji AI" (gọi Moji AI trả lời)
                         splitAiMentions(message.content!).map((part, i) => (
@@ -290,6 +298,11 @@ const MessageItem = ({
                           </span>
                         ))
                       : message.content}
+                    {isUnencrypted && (
+                      <span className="mt-1 block text-xs opacity-80">
+                        ⚠️ Tin này không được mã hóa đầu cuối
+                      </span>
+                    )}
                   </p>
                 )}
               </Card>

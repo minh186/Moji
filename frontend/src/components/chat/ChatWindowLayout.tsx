@@ -8,7 +8,13 @@ import MessageInput from "./MessageInput";
 import { useEffect } from "react";
 import PinnedMessagesBar from "../messageActions/PinnedMessagesBar";
 import { useAuthStore } from "@/stores/useAuthStore";
-import { findAiBot } from "@/lib/conversation";
+import {
+  findAiBot,
+  getOtherParticipant,
+  getParticipantName,
+} from "@/lib/conversation";
+import { useE2eeStore } from "@/stores/useE2eeStore";
+import E2eeNotice from "../e2ee/E2eeNotice";
 
 const ChatWindowLayout = () => {
   const {
@@ -39,6 +45,23 @@ const ChatWindowLayout = () => {
 
     markSeen();
   }, [markAsSeen, selectedConvo]);
+
+  // Mã hóa đầu cuối (chỉ chat 1-1): mở đoạn chat thì hỏi server khóa công khai mới nhất
+  // của người kia, để biết tin gửi đi có được mã hóa không
+  const e2eeStatus = useE2eeStore((s) => s.status);
+  const ensurePeerKeys = useE2eeStore((s) => s.ensurePeerKeys);
+  const peer =
+    selectedConvo?.type === "direct"
+      ? getOtherParticipant(selectedConvo, user?._id)
+      : null;
+  const peerId = peer?._id;
+
+  useEffect(() => {
+    if (!peerId || e2eeStatus !== "ready") return;
+    ensurePeerKeys(peerId, true).catch((error) =>
+      console.error("Lỗi khi lấy khóa công khai", error),
+    );
+  }, [peerId, e2eeStatus, ensurePeerKeys]);
 
   if (!selectedConvo) {
     return <ChatWelcomeScreen />;
@@ -87,7 +110,15 @@ const ChatWindowLayout = () => {
           Hai bạn không còn là bạn bè. Hãy kết bạn lại để tiếp tục nhắn tin.
         </div>
       ) : (
-        <MessageInput key={selectedConvo._id} selectedConvo={selectedConvo} />
+        <>
+          {/* nhắc về mã hóa đầu cuối (chưa bật, chưa nhập PIN, khóa của bạn chat đã đổi...).
+              Nằm TRÊN ô nhập chứ không thay ô nhập: khóa đổi lúc đang gõ dở
+              (vd vừa tạo khóa mới ở máy khác) thì không mất chữ đang gõ */}
+          {peer && (
+            <E2eeNotice peerId={peer._id} peerName={getParticipantName(peer)} />
+          )}
+          <MessageInput key={selectedConvo._id} selectedConvo={selectedConvo} />
+        </>
       )}
     </SidebarInset>
   );

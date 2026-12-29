@@ -3,6 +3,7 @@ import type { AxiosProgressEvent } from "axios";
 import type {
   Attachment,
   ConversationResponse,
+  EncryptedPayload,
   Message,
   MessagesAroundPage,
   MessageSearchPage,
@@ -42,9 +43,14 @@ export const chatService = {
     return res.data;
   },
 
-  async fetchMessages(id: string, cursor?: string): Promise<FetchMessageProps> {
+  // limit: số tin mỗi trang (tìm kiếm trong chat mã hóa lấy 50 tin / lần cho nhanh)
+  async fetchMessages(
+    id: string,
+    cursor?: string,
+    limit: number = pageLimit,
+  ): Promise<FetchMessageProps> {
     const res = await api.get(
-      `/conversations/${id}/messages?limit=${pageLimit}&cursor=${cursor}`,
+      `/conversations/${id}/messages?limit=${limit}&cursor=${cursor}`,
     );
 
     return { messages: res.data.messages, cursor: res.data.nextCursor };
@@ -67,9 +73,12 @@ export const chatService = {
     conversationId: string,
     after: string,
   ): Promise<NewerMessagesPage> {
-    const res = await api.get(`/conversations/${conversationId}/messages/newer`, {
-      params: { after, limit: pageLimit },
-    });
+    const res = await api.get(
+      `/conversations/${conversationId}/messages/newer`,
+      {
+        params: { after, limit: pageLimit },
+      },
+    );
     return res.data;
   },
 
@@ -130,6 +139,7 @@ export const chatService = {
     conversationId?: string,
     attachment?: Attachment,
     replyToId?: string, // id tin nhắn đang trả lời
+    encrypted?: EncryptedPayload | null, // chữ đã mã hóa (khi đó content = "")
   ) {
     const res = await api.post("/messages/direct", {
       recipientId,
@@ -138,6 +148,7 @@ export const chatService = {
       conversationId,
       attachment,
       replyToId,
+      encrypted: encrypted ?? undefined,
     });
 
     return res.data.message;

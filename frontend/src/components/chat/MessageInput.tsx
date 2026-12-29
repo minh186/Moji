@@ -1,3 +1,4 @@
+import { E2eeSendError } from "@/lib/e2ee";
 import { useAuthStore } from "@/stores/useAuthStore";
 import type { Attachment, Conversation } from "@/types/chat";
 import React, { useEffect, useRef, useState } from "react";
@@ -68,8 +69,10 @@ const UPLOADERS: Record<
 };
 
 // Lấy câu báo lỗi server gửi về (vd "Moji AI đang trả lời câu trước, bạn đợi chút nhé!")
-const getServerMessage = (error: unknown): string | undefined =>
-  axios.isAxiosError(error) ? error.response?.data?.message : undefined;
+const getServerMessage = (error: unknown): string | undefined => {
+  if (error instanceof E2eeSendError) return error.message; // chưa mã hóa được nên chưa gửi
+  return axios.isAxiosError(error) ? error.response?.data?.message : undefined;
+};
 
 // Giải phóng link xem trước khi không cần nữa (tránh tốn bộ nhớ)
 const revokePreview = (item: PickedFile) => {
@@ -347,7 +350,7 @@ const MessageInput = ({ selectedConvo }: { selectedConvo: Conversation }) => {
     } catch (error) {
       console.error(error);
       toast.error(
-        (isAi && getServerMessage(error)) ||
+        getServerMessage(error) ||
           "Lỗi xảy ra khi gửi tin nhắn. Bạn hãy thử lại!",
       );
       setText(trimmedText); // khôi phục chữ để gửi lại

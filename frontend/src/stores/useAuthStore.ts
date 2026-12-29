@@ -6,6 +6,7 @@ import { persist } from "zustand/middleware";
 import { useAiStore } from "./useAiStore";
 import { useChatStore } from "./useChatStore";
 import { getErrorMessage } from "@/lib/utils";
+import { useE2eeStore } from "./useE2eeStore";
 
 export const useAuthStore = create<AuthState>()(
   persist(
@@ -24,6 +25,7 @@ export const useAuthStore = create<AuthState>()(
 
       clearState: () => {
         set({ accessToken: null, user: null, loading: false });
+        useE2eeStore.getState().reset(); // bỏ khóa mã hóa khỏi bộ nhớ của trang
         useChatStore.getState().reset();
         useAiStore.getState().reset();
         localStorage.clear();
@@ -88,8 +90,15 @@ export const useAuthStore = create<AuthState>()(
 
       signOut: async () => {
         try {
+          const userId = get().user?._id;
           get().clearState();
-          await authService.signOut();
+          // Mã hóa đầu cuối: xoá khóa bí mật khỏi máy này. Lần sau đăng nhập phải nhập mã PIN
+          // → người dùng chung máy không đọc được tin của mình.
+          // (chạy cùng lúc với API, để đăng xuất trên server không phải chờ thêm)
+          await Promise.all([
+            useE2eeStore.getState().clearDevice(userId),
+            authService.signOut(),
+          ]);
           toast.success("Logout thành công!");
         } catch (error) {
           console.error(error);

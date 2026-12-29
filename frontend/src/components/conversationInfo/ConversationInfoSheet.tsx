@@ -7,6 +7,7 @@ import {
   LogOut,
   PenLine,
   Search,
+  ShieldCheck,
   Type,
   UserMinus,
   UserPlus,
@@ -32,6 +33,8 @@ import MembersView from "./MembersView";
 import SharedAttachmentList from "./SharedAttachmentList";
 import MessageSearchView from "./MessageSearchView";
 import ConfirmDialog from "./ConfirmDialog";
+import SafetyNumberDialog from "../e2ee/SafetyNumberDialog";
+import { useE2eeStore } from "@/stores/useE2eeStore";
 import { useAuthStore } from "@/stores/useAuthStore";
 import { useChatStore } from "@/stores/useChatStore";
 import { useFriendStore } from "@/stores/useFriendStore";
@@ -61,7 +64,14 @@ const SUB_VIEW_TITLES: Record<Exclude<View, "main">, string> = {
 };
 
 // Hộp thoại đang mở (chỉ mở 1 cái 1 lúc)
-type DialogName = "nickname" | "rename" | "add" | "unfriend" | "leave" | null;
+type DialogName =
+  | "nickname"
+  | "rename"
+  | "add"
+  | "unfriend"
+  | "leave"
+  | "safety-number"
+  | null;
 
 // Panel "Thông tin về đoạn chat" trượt ra từ bên phải (giống cột phải của Messenger)
 const ConversationInfoSheet = ({
@@ -84,6 +94,10 @@ const ConversationInfoSheet = ({
   const isGroup = convo.type === "group";
   const otherUser = isGroup ? null : getOtherParticipant(convo, user?._id);
   const name = getConversationName(convo, user?._id);
+
+  // mã hóa đầu cuối (chỉ chat 1-1)
+  const e2eeStatus = useE2eeStore((s) => s.status);
+  const peerKeys = useE2eeStore((s) => s.peerKeys[otherUser?._id ?? ""]);
 
   const closeDialog = (value: boolean) => !value && setDialog(null);
 
@@ -242,6 +256,20 @@ const ConversationInfoSheet = ({
                   />
                 </section>
 
+                {/* ── Mã hóa đầu cuối (chỉ chat 1-1, khi cả 2 bên đã có khóa) ── */}
+                {!isGroup && e2eeStatus === "ready" && peerKeys && (
+                  <section>
+                    <h3 className="px-2 pb-1 text-xs font-semibold uppercase text-muted-foreground">
+                      Mã hóa đầu cuối
+                    </h3>
+                    <InfoMenuItem
+                      icon={<ShieldCheck />}
+                      label="Xem mã bảo mật"
+                      onClick={() => setDialog("safety-number")}
+                    />
+                  </section>
+                )}
+
                 {/* ── Hành động khó hoàn tác ── */}
                 <section>
                   <h3 className="px-2 pb-1 text-xs font-semibold uppercase text-muted-foreground">
@@ -341,6 +369,14 @@ const ConversationInfoSheet = ({
       )}
       {dialog === "add" && (
         <AddMembersDialog convo={convo} open onOpenChange={closeDialog} />
+      )}
+      {dialog === "safety-number" && otherUser && (
+        <SafetyNumberDialog
+          peerId={otherUser._id}
+          peerName={getParticipantName(otherUser)}
+          open
+          onOpenChange={closeDialog}
+        />
       )}
       <ConfirmDialog
         open={dialog === "unfriend"}

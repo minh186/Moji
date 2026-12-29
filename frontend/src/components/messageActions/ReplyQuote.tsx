@@ -36,6 +36,10 @@ const ReplyQuote = ({ message, convo, aiBot }: ReplyQuoteProps) => {
   // tự trả lời tin của chính mình
   const target =
     replyTo.senderId === message.senderId ? "chính mình" : original;
+  // Mã hóa đầu cuối: tin trả lời đã mã hóa nhưng tin gốc thì không (ảnh, file, tin gửi từ trước
+  // khi bật mã hóa). Chữ trích dẫn lúc này do server đưa, máy không kiểm tra được → ghi rõ ra
+  const isUnencrypted =
+    !!message.encrypted && !replyTo.encrypted && !replyTo.isRecalled;
 
   const handleClick = async () => {
     if (replyTo.isRecalled) return;
@@ -57,6 +61,7 @@ const ReplyQuote = ({ message, convo, aiBot }: ReplyQuoteProps) => {
       <span className="flex items-center gap-1 px-1 text-xs text-muted-foreground">
         <Reply className="size-3" />
         {replier} đã trả lời {target}
+        {isUnencrypted && " · tin gốc không mã hóa"}
       </span>
 
       <button

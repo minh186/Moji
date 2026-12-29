@@ -69,6 +69,22 @@ const attachmentSchema = new mongoose.Schema(
   },
 );
 
+// Nội dung đã mã hóa đầu cuối (chỉ có ở tin chữ của chat 1-1 khi cả 2 người đã bật mã hóa).
+// Server chỉ cất giữ và chuyển đi, KHÔNG có khóa để đọc. Chi tiết cách mã hóa:
+// frontend/src/lib/e2ee.ts
+export const encryptedSchema = new mongoose.Schema(
+  {
+    v: { type: Number, required: true }, // phiên bản cách mã hóa (hiện là 1)
+    sk: { type: String, required: true }, // khóa công khai của người gửi lúc gửi
+    rk: { type: String, required: true }, // khóa công khai của người nhận lúc gửi
+    iv: { type: String, required: true }, // số ngẫu nhiên 12 byte, mỗi tin 1 số khác nhau
+    ct: { type: String, required: true }, // bản mã (ciphertext) + mã kiểm tra 16 byte
+  },
+  {
+    _id: false,
+  },
+);
+
 // Cảm xúc (reaction) của 1 người với tin nhắn. Mỗi người chỉ thả được 1 cảm xúc
 // cho 1 tin (giống Messenger): thả emoji khác thì thay emoji cũ
 const reactionSchema = new mongoose.Schema(
@@ -114,6 +130,10 @@ const replyToSchema = new mongoose.Schema(
       type: Boolean, // tin gốc đã bị thu hồi → trích dẫn chỉ ghi "Tin nhắn đã bị thu hồi"
       default: false,
     },
+    encrypted: {
+      type: encryptedSchema, // tin gốc đã mã hóa → chép nguyên bản mã, máy người xem tự giải mã
+      default: null,
+    },
   },
   {
     _id: false,
@@ -139,6 +159,11 @@ const messageSchema = new mongoose.Schema(
     },
     imgUrl: {
       type: String,
+    },
+    // tin đã mã hóa đầu cuối: content = null, chữ thật nằm (đã mã hóa) ở đây
+    encrypted: {
+      type: encryptedSchema,
+      default: null,
     },
     call: {
       type: callSchema,

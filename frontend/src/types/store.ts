@@ -1,7 +1,16 @@
 import type { Socket } from "socket.io-client";
 import type {
+  E2eeDialogMode,
+  E2eeStatus,
+  MyE2eeInfo,
+  MyKeys,
+  PeerKeys,
+} from "./e2ee";
+import type {
   Attachment,
   Conversation,
+  EncryptedPayload,
+  LastMessage,
   ConversationUpdatedPayload,
   Message,
   MessageSearchPage,
@@ -204,7 +213,56 @@ export interface ChatState {
   togglePinMessage: (message: Message) => Promise<void>;
   fetchPinnedMessages: (conversationId: string) => Promise<void>;
   // socket "message-updated" (hoặc API vừa trả về): thay tin đó trong mọi danh sách
-  applyMessageUpdate: (payload: MessageUpdatedPayload) => void;
+  applyMessageUpdate: (payload: MessageUpdatedPayload) => Promise<void>;
+
+  // ── Mã hóa đầu cuối ──
+  // vừa nhập đúng PIN / khóa đổi → giải mã lại mọi tin đang có trong store
+  refreshDecryption: () => Promise<void>;
+}
+
+// ─── Mã hóa đầu cuối ─────────────────────────────────────────────────────────
+export interface E2eeState {
+  status: E2eeStatus;
+  myKeys: MyKeys | null; // khóa của mình trên máy này (gửi được tin khi status = ready)
+  info: MyE2eeInfo | null; // thông tin trên server (khóa công khai, muối PIN...)
+  // khóa công khai của người khác: userId → khóa
+  // (null = đã hỏi server, người đó chưa bật mã hóa; không có = chưa hỏi)
+  peerKeys: Record<string, PeerKeys | null>;
+  dialog: E2eeDialogMode; // hộp thoại mã hóa đang mở
+
+  init: (userId: string) => Promise<void>;
+  openDialog: (dialog: E2eeDialogMode) => void;
+  closeDialog: () => void;
+  // 4 hàm dưới trả về null nếu thành công, hoặc câu báo lỗi để hộp thoại hiện ra
+  createKeys: (userId: string, pin: string) => Promise<string | null>;
+  unlockWithPin: (userId: string, pin: string) => Promise<string | null>;
+  changePin: (oldPin: string, newPin: string) => Promise<string | null>;
+  resetPin: (newPin: string) => Promise<string | null>; // quên PIN, máy này còn khóa
+
+  ensurePeerKeys: (peerId: string, force?: boolean) => Promise<PeerKeys | null>;
+  acceptPeerKeyChange: (peerId: string) => Promise<void>;
+  onKeyChanged: (payload: {
+    userId: string;
+    publicKey: string;
+  }) => Promise<void>;
+
+  encryptForPeer: (
+    peerId: string,
+    text: string,
+  ) => Promise<EncryptedPayload | null>;
+  handleSendError: (error: unknown, peerId: string) => Promise<boolean>;
+  decryptMessage: (message: Message) => Promise<Message>;
+  decryptMessages: (messages: Message[]) => Promise<Message[]>;
+  decryptLastMessage: <T extends LastMessage | null | undefined>(
+    conversationId: string,
+    lastMessage: T,
+  ) => Promise<T>;
+  decryptConversations: (
+    conversations: Conversation[],
+  ) => Promise<Conversation[]>;
+
+  reset: () => void;
+  clearDevice: (userId?: string) => Promise<void>;
 }
 
 // ─── Moji AI ─────────────────────────────────────────────────────────────────

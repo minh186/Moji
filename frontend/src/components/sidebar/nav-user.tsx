@@ -14,17 +14,21 @@ import {
   SidebarMenuItem,
   useSidebar,
 } from "@/components/ui/sidebar";
-import { UserIcon, Bell, ChevronsUpDown } from "lucide-react";
+import { UserIcon, Bell, ChevronsUpDown, KeyRound } from "lucide-react";
 import type { User } from "@/types/user";
 import Logout from "../auth/Logout";
 import { useState } from "react";
 import FriendRequestDialog from "../friendRequest/FriendRequestDialog";
 import ProfileDialog from "../profile/ProfileDialog";
+import { useE2eeStore } from "@/stores/useE2eeStore";
 
 export function NavUser({ user }: { user: User }) {
   const { isMobile } = useSidebar();
   const [friendRequestOpen, setfriendRequestOpen] = useState(false);
   const [profileOpen, setProfileOpen] = useState(false);
+  // mã hóa đầu cuối: chỉ đổi được PIN khi máy này đã có khóa
+  const e2eeStatus = useE2eeStore((s) => s.status);
+  const openE2eeDialog = useE2eeStore((s) => s.openDialog);
 
   return (
     <>
@@ -83,6 +87,14 @@ export function NavUser({ user }: { user: User }) {
                   <Bell className="text-muted-foreground dark:group-focus:!text-accent-foreground" />
                   Thông Báo
                 </DropdownMenuItem>
+                {e2eeStatus === "ready" && (
+                  <DropdownMenuItem
+                    onClick={() => openE2eeDialog("change-pin")}
+                  >
+                    <KeyRound className="text-muted-foreground dark:group-focus:!text-accent-foreground" />
+                    Đổi Mã PIN
+                  </DropdownMenuItem>
+                )}
               </DropdownMenuGroup>
               <DropdownMenuSeparator />
               <DropdownMenuItem

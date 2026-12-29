@@ -1,4 +1,5 @@
 import mongoose from "mongoose";
+import { encryptedSchema } from "./Message.js";
 
 const participantShema = new mongoose.Schema(
   {
@@ -51,6 +52,12 @@ const lastMessageSchema = new mongoose.Schema(
     },
     createdAt: {
       type: Date,
+      default: null,
+    },
+    // tin cuối đã mã hóa → sidebar tự giải mã trên máy để hiện dòng xem trước
+    // (content lúc đó chỉ là chữ thay thế "🔒 Tin nhắn đã mã hóa")
+    encrypted: {
+      type: encryptedSchema,
       default: null,
     },
   },

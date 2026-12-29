@@ -19,9 +19,35 @@ export interface Group {
   createdBy: string;
 }
 
+// Chữ đã mã hóa đầu cuối (xem lib/e2ee.ts). Server chỉ cất giữ, không đọc được
+export interface EncryptedPayload {
+  v: number; // phiên bản cách mã hóa
+  sk: string; // khóa công khai người gửi
+  rk: string; // khóa công khai người nhận
+  iv: string; // số ngẫu nhiên 12 byte (base64)
+  ct: string; // bản mã (base64)
+}
+
+// Vì sao tin mã hóa chưa hiện được chữ:
+// - loading: máy đang kiểm tra khóa của mình / unsupported: trình duyệt không giải mã được
+// - locked: máy này chưa nhập mã PIN
+// - old-key: tin được mã hóa cho 1 khóa cũ của mình, máy này không có khóa đó
+// - checking: đang hỏi server khóa lạ trong tin có đúng của người kia không
+// - unverified: khóa trong tin KHÔNG phải của người kia → có thể là tin giả mạo
+// - broken: bản mã bị sửa / hỏng
+export type DecryptError =
+  | "loading"
+  | "unsupported"
+  | "locked"
+  | "old-key"
+  | "checking"
+  | "unverified"
+  | "broken";
+
 export interface LastMessage {
   _id: string;
   content: string;
+  encrypted?: EncryptedPayload | null; // tin cuối đã mã hóa (content lúc đầu là chữ thay thế)
   createdAt: string;
   sender: {
     _id: string;
@@ -74,6 +100,7 @@ export interface ReplyTo {
   content: string | null; // chữ của tin gốc, hoặc "📷 Đã gửi một ảnh"...
   imgUrl?: string | null; // tin gốc là ảnh → hiện ảnh nhỏ
   isRecalled?: boolean; // tin gốc đã bị thu hồi
+  encrypted?: EncryptedPayload | null; // tin gốc đã mã hóa → máy mình giải mã ra content
 }
 
 export interface Message {
@@ -81,6 +108,10 @@ export interface Message {
   conversationId: string;
   senderId: string;
   content: string | null;
+  // tin đã mã hóa đầu cuối: server gửi content = null, store giải mã xong thì
+  // điền chữ thật vào content (giao diện vẫn chỉ cần đọc content như trước)
+  encrypted?: EncryptedPayload | null;
+  decryptError?: DecryptError | null; // có giá trị = chưa giải mã được (content là chữ thay thế)
   imgUrl?: string | null;
   attachment?: Attachment | null; // file, video hoặc tin nhắn thoại
   call?: CallInfo | null; // chỉ có ở tin nhắn lịch sử cuộc gọi
@@ -163,6 +194,7 @@ export interface MessageUpdatedPayload {
     lastMessage: {
       _id: string;
       content: string;
+      encrypted?: EncryptedPayload | null;
       senderId: string;
       createdAt: string;
     } | null;

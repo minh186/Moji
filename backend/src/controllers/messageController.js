@@ -16,6 +16,8 @@ import {
   formatConversation,
 } from "../utils/conversationHelper.js";
 import { io } from "../socket/index.js";
+import User from "../models/User.js";
+import { normalizeEncrypted } from "../utils/e2eeHelper.js";
 import { mentionsAi } from "../utils/aiHelper.js";
 import { replyToGroupMention } from "./aiController.js";
 import {
@@ -144,9 +146,18 @@ export const uploadMessageAudio = async (req, res) => {
 
 // ─── Kiểm tra nội dung tin nhắn (dùng chung cho tin 1-1 và tin nhóm) ─────────
 // Trả về câu báo lỗi nếu không hợp lệ, null nếu hợp lệ
-const validateMessageBody = (content, imgUrl, attachment) => {
+const validateMessageBody = (content, imgUrl, attachment, encrypted) => {
   if (content != null && typeof content !== "string") {
     return "Nội dung tin nhắn không hợp lệ";
+  }
+
+  // Tin đã mã hóa đầu cuối: chữ thật nằm trong "encrypted", không được gửi kèm chữ thường
+  // (nếu không, chữ thường sẽ nằm trong database mà người dùng tưởng đã được mã hóa)
+  if (encrypted != null) {
+    if (!normalizeEncrypted(encrypted)) {
+      return "Tin nhắn mã hóa không hợp lệ hoặc quá dài";
+    }
+    if (content?.trim()) return "Tin nhắn mã hóa không được kèm chữ thường";
   }
 
   if (imgUrl && !isOwnImageUrl(imgUrl)) {
@@ -159,9 +170,64 @@ const validateMessageBody = (content, imgUrl, attachment) => {
     return "File đính kèm không hợp lệ";
   }
 
-  // Phải có ít nhất 1 trong 3: text, ảnh hoặc file đính kèm
-  if (!content?.trim() && !imgUrl && !cleanAttachment) {
+  // Phải có ít nhất 1 trong 4: text, chữ đã mã hóa, ảnh hoặc file đính kèm
+  if (!content?.trim() && !encrypted && !imgUrl && !cleanAttachment) {
     return "Tin nhắn phải có nội dung, ảnh hoặc file đính kèm";
+  }
+
+  return null;
+};
+
+// ─── Mã hóa đầu cuối: kiểm tra tin 1-1 trước khi lưu ──────────────────────────
+// Server không đọc được tin mã hóa, nhưng vẫn kiểm tra được 2 điều để tránh lỗi:
+// 1. Tin mã hóa phải dùng ĐÚNG khóa hiện tại của 2 người. Nếu 1 người vừa tạo khóa mới
+//    (vd quên PIN) mà máy kia vẫn dùng khóa cũ, người nhận sẽ không giải mã được
+//    → báo lỗi 409 để máy người gửi lấy khóa mới rồi mã hóa lại
+// 2. Cả 2 người đều đã bật mã hóa thì KHÔNG nhận chữ thường nữa (vd 1 tab cũ chưa
+//    tải lại trang sau khi cập nhật app), để tin không bị lưu dạng đọc được
+// Trả về { status, message, code } nếu không hợp lệ, null nếu hợp lệ
+const checkDirectE2ee = async (sender, recipientId, content, encrypted) => {
+  const recipient = await User.findById(recipientId)
+    .select("e2ee.publicKey")
+    .lean();
+  const senderKey = sender.e2ee?.publicKey ?? null;
+  const recipientKey = recipient?.e2ee?.publicKey ?? null;
+
+  if (encrypted) {
+    if (!senderKey || encrypted.sk !== senderKey) {
+      return {
+        status: 409,
+        code: "SENDER_KEY_CHANGED",
+        message: "Khóa mã hóa của bạn đã thay đổi. Hãy nhập lại mã PIN.",
+      };
+    }
+    // hiếm gặp (vd vừa xoá dữ liệu trong database). Báo riêng để app không quay về gửi
+    // chữ thường: người gửi đang tưởng tin được mã hóa
+    if (!recipientKey) {
+      return {
+        status: 409,
+        code: "RECIPIENT_KEY_MISSING",
+        message:
+          "Server không còn khóa mã hóa của người nhận nên tin chưa được gửi. Nhờ họ mở Moji và bật lại mã hóa đầu cuối.",
+      };
+    }
+    if (encrypted.rk !== recipientKey) {
+      return {
+        status: 409,
+        code: "RECIPIENT_KEY_CHANGED",
+        message: "Khóa mã hóa của người nhận đã thay đổi. Hãy gửi lại.",
+      };
+    }
+    return null;
+  }
+
+  if (content?.trim() && senderKey && recipientKey) {
+    return {
+      status: 409,
+      code: "E2EE_REQUIRED",
+      message:
+        "Đoạn chat này đã được mã hóa đầu cuối. Hãy tải lại trang rồi gửi lại.",
+    };
   }
 
   return null;
@@ -177,14 +243,28 @@ export const sendDirectMessage = async (req, res) => {
       imgUrl,
       attachment,
       replyToId, // id tin nhắn đang trả lời (không trả lời tin nào thì không có)
+      encrypted, // chữ đã mã hóa đầu cuối (khi cả 2 người đã bật mã hóa)
     } = req.body;
     const senderId = req.user._id;
 
-    const invalid = validateMessageBody(content, imgUrl, attachment);
+    const invalid = validateMessageBody(content, imgUrl, attachment, encrypted);
     if (invalid) {
       return res.status(400).json({ message: invalid });
     }
     const cleanAttachment = normalizeAttachment(attachment);
+    const cleanEncrypted = normalizeEncrypted(encrypted);
+
+    const e2eeError = await checkDirectE2ee(
+      req.user,
+      recipientId,
+      content,
+      cleanEncrypted,
+    );
+    if (e2eeError) {
+      return res
+        .status(e2eeError.status)
+        .json({ message: e2eeError.message, code: e2eeError.code });
+    }
 
     // đoạn chat 1-1 giữa mình và người nhận: checkDirectConversation đã tìm và kiểm tra
     // (null = 2 người chưa có đoạn chat nào → tạo mới ở bên dưới)
@@ -219,6 +299,7 @@ export const sendDirectMessage = async (req, res) => {
       imgUrl: imgUrl || null,
       attachment: cleanAttachment,
       replyTo,
+      encrypted: cleanEncrypted,
     });
 
     updateConversationAfterCreateMessage(conversation, message, senderId);
@@ -262,6 +343,13 @@ export const sendGroupMessage = async (req, res) => {
     const { conversationId, content, imgUrl, attachment, replyToId } = req.body;
     const senderId = req.user._id;
     const conversation = req.conversation;
+
+    // chat nhóm chưa mã hóa đầu cuối (bước sau mới làm) → không nhận "encrypted"
+    if (req.body.encrypted != null) {
+      return res
+        .status(400)
+        .json({ message: "Chat nhóm chưa hỗ trợ mã hóa đầu cuối" });
+    }
 
     const invalid = validateMessageBody(content, imgUrl, attachment);
     if (invalid) {
@@ -380,6 +468,7 @@ export const recallMessage = async (req, res) => {
     message.set({
       isRecalled: true,
       content: null,
+      encrypted: null, // xoá luôn bản mã
       imgUrl: null,
       attachment: null,
       reactions: [],
@@ -396,6 +485,7 @@ export const recallMessage = async (req, res) => {
         $set: {
           "replyTo.content": null,
           "replyTo.imgUrl": null,
+          "replyTo.encrypted": null,
           "replyTo.isRecalled": true,
         },
       },
@@ -407,6 +497,7 @@ export const recallMessage = async (req, res) => {
 
     if (isLastMessage) {
       conversation.set("lastMessage.content", RECALLED_PREVIEW);
+      conversation.set("lastMessage.encrypted", null);
       await conversation.save();
     }
 

@@ -11,6 +11,7 @@ import { useAiStore } from "./useAiStore";
 import { toast } from "sonner";
 import { findAiBot } from "@/lib/conversation";
 import { authService } from "@/services/authService";
+import { useE2eeStore } from "./useE2eeStore";
 
 // đường dẫn để socket connect lên server
 const baseUrl = import.meta.env.VITE_SOCKET_URL;
@@ -31,6 +32,21 @@ const myTyping = new Map<
 // (kết nối được thì đặt lại về 0). Giới hạn để không thử mãi nếu lỗi vì lý do khác
 const MAX_SOCKET_AUTH_RETRIES = 3;
 let socketAuthRetries = 0;
+
+// ─── Xử lý tin nhắn từ socket LẦN LƯỢT từng cái ──────────────────────────────
+// Tin mã hóa phải giải mã (mất một chút thời gian, chạy bất đồng bộ) trước khi hiện.
+// Nếu 2 tin tới sát nhau mà xử lý song song, tin sau có thể giải mã xong trước
+// → hiện sai thứ tự. Nên xếp hàng: xong việc trước mới làm việc sau.
+let socketQueue: Promise<void> = Promise.resolve();
+const inOrder =
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any -- payload socket.io không có kiểu
+  (handler: (payload: any) => Promise<void> | void) =>
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    (payload: any) => {
+      socketQueue = socketQueue
+        .then(() => handler(payload))
+        .catch((error) => console.error("Lỗi khi xử lý sự kiện socket", error));
+    };
 
 export const useSocketStore = create<SocketState>((set, get) => ({
   socket: null,
@@ -62,9 +78,16 @@ export const useSocketStore = create<SocketState>((set, get) => ({
     set({ socket });
 
     // thêm sự kiện connect
+    let hasConnectedBefore = false;
     socket.on("connect", () => {
       socketAuthRetries = 0;
       console.log("Đã kết nối với socket");
+
+      // Kết nối LẠI sau khi rớt mạng: trong lúc đó có thể đã lỡ thông báo khóa mã hóa đổi,
+      // tin bị thu hồi... → kiểm tra lại khóa, giải mã lại, làm lại chỉ mục tìm kiếm
+      const userId = useAuthStore.getState().user?._id;
+      if (hasConnectedBefore && userId) useE2eeStore.getState().init(userId);
+      hasConnectedBefore = true;
     });
 
     // Kết nối lỗi. Có 2 trường hợp:
@@ -95,67 +118,84 @@ export const useSocketStore = create<SocketState>((set, get) => ({
     });
 
     // new message
-    socket.on("new-message", ({ message, conversation, unreadCounts }) => {
-      useChatStore.getState().addMessage(message);
-      // người gửi vừa gửi xong → thôi hiện "đang nhập..." của người đó
-      useChatStore
-        .getState()
-        .removeTypingUser(message.conversationId, message.senderId);
-      // Moji AI trả lời xong → tin thật đã tới, bỏ bong bóng đang viết dần
-      // (chỉ tin của Moji AI: trong nhóm, người khác nhắn xen vào thì AI vẫn đang viết tiếp)
-      const aiBot = findAiBot(
-        useChatStore.getState().conversations,
-        useAuthStore.getState().user?._id,
-      );
-      if (message.senderId === aiBot?._id) {
-        useAiStore.getState().clearStream(message.conversationId);
-      }
+    socket.on(
+      "new-message",
+      inOrder(async ({ message: incoming, conversation, unreadCounts }) => {
+        // tin đã mã hóa → giải mã trên máy trước khi hiện
+        const message = await useE2eeStore.getState().decryptMessage(incoming);
+        useChatStore.getState().addMessage(message);
+        // người gửi vừa gửi xong → thôi hiện "đang nhập..." của người đó
+        useChatStore
+          .getState()
+          .removeTypingUser(message.conversationId, message.senderId);
+        // Moji AI trả lời xong → tin thật đã tới, bỏ bong bóng đang viết dần
+        // (chỉ tin của Moji AI: trong nhóm, người khác nhắn xen vào thì AI vẫn đang viết tiếp)
+        const aiBot = findAiBot(
+          useChatStore.getState().conversations,
+          useAuthStore.getState().user?._id,
+        );
+        if (message.senderId === aiBot?._id) {
+          useAiStore.getState().clearStream(message.conversationId);
+        }
 
-      const lastMessage = {
-        _id: conversation.lastMessage._id,
-        content: conversation.lastMessage.content,
-        createdAt: conversation.lastMessage.createdAt,
-        sender: {
-          _id: conversation.lastMessage.senderId,
-          displayName: "",
-          avatarUrl: null,
-        },
-      };
+        // tin cuối đã mã hóa → giải mã để sidebar hiện chữ thật
+        const lastMessage = await useE2eeStore
+          .getState()
+          .decryptLastMessage(conversation._id, {
+            _id: conversation.lastMessage._id,
+            content: conversation.lastMessage.content,
+            encrypted: conversation.lastMessage.encrypted ?? null,
+            createdAt: conversation.lastMessage.createdAt,
+            sender: {
+              _id: conversation.lastMessage.senderId,
+              displayName: "",
+              avatarUrl: null,
+            },
+          });
 
-      const updatedConversation = {
-        ...conversation,
-        lastMessage,
-        unreadCounts,
-      };
+        const updatedConversation = {
+          ...conversation,
+          lastMessage,
+          unreadCounts,
+        };
 
-      // nếu user đang mở cuộc hội thoại
-      if (
-        useChatStore.getState().activeConversationId === message.conversationId
-      ) {
-        // đánh dấu đã đọc
-        useChatStore.getState().markAsSeen();
-      }
+        // nếu user đang mở cuộc hội thoại
+        if (
+          useChatStore.getState().activeConversationId ===
+          message.conversationId
+        ) {
+          // đánh dấu đã đọc
+          useChatStore.getState().markAsSeen();
+        }
 
-      useChatStore.getState().updateConversation(updatedConversation);
-    });
+        useChatStore.getState().updateConversation(updatedConversation);
+      }),
+    );
 
     // 1 tin nhắn vừa được thả cảm xúc / thu hồi / ghim / bỏ ghim
-    socket.on("message-updated", (payload) => {
-      useChatStore.getState().applyMessageUpdate(payload);
-    });
+    socket.on(
+      "message-updated",
+      inOrder((payload) => useChatStore.getState().applyMessageUpdate(payload)),
+    );
 
     // read message
-    socket.on("read-message", ({ conversation, lastMessage }) => {
-      const updated = {
-        _id: conversation._id,
-        lastMessage,
-        lastMessageAt: conversation.lastMessageAt,
-        unreadCounts: conversation.unreadCounts,
-        seenBy: conversation.seenBy,
-      };
+    socket.on(
+      "read-message",
+      inOrder(async ({ conversation, lastMessage }) => {
+        const updated = {
+          _id: conversation._id,
+          // tin cuối đã mã hóa → giải mã lại (server chỉ gửi bản mã)
+          lastMessage: await useE2eeStore
+            .getState()
+            .decryptLastMessage(conversation._id, lastMessage),
+          lastMessageAt: conversation.lastMessageAt,
+          unreadCounts: conversation.unreadCounts,
+          seenBy: conversation.seenBy,
+        };
 
-      useChatStore.getState().updateConversation(updated);
-    });
+        useChatStore.getState().updateConversation(updated);
+      }),
+    );
 
     // ── "Đang nhập..." (người khác đang gõ) ──
     socket.on("typing", ({ conversationId, userId }) => {
@@ -179,12 +219,15 @@ export const useSocketStore = create<SocketState>((set, get) => ({
     // Có người tạo nhóm có mình, hoặc nhắn tin 1-1 đầu tiên cho mình
     // → thêm đoạn chat lên sidebar. Dùng receiveConvo chứ không dùng addConvo:
     // addConvo còn MỞ luôn đoạn chat đó, đang nhắn với người khác sẽ bị nhảy sang
-    const onNewConversation = (conversation: Conversation) => {
+    const onNewConversation = async (incoming: Conversation) => {
+      const [conversation] = await useE2eeStore
+        .getState()
+        .decryptConversations([incoming]);
       useChatStore.getState().receiveConvo(conversation);
       socket.emit("join-conversation", conversation._id);
     };
-    socket.on("new-group", onNewConversation);
-    socket.on("new-conversation", onNewConversation);
+    socket.on("new-group", inOrder(onNewConversation));
+    socket.on("new-conversation", inOrder(onNewConversation));
 
     // ── Profile updated (contact đã cập nhật thông tin cá nhân) ─────────────
     // Backend emit tới personal room của từng contact sau khi user save profile
@@ -194,37 +237,59 @@ export const useSocketStore = create<SocketState>((set, get) => ({
     });
 
     // ── Menu chức năng của cuộc trò chuyện ───────────────────────────────────
-    // Tên nhóm / thành viên / biệt danh thay đổi → cập nhật cho mọi thành viên
-    socket.on("conversation-updated", (payload) => {
-      useChatStore.getState().applyConversationUpdate(payload);
-    });
+    // Tên nhóm / thành viên / biệt danh thay đổi → cập nhật cho mọi thành viên.
+    // (các sự kiện thêm / sửa / bỏ đoạn chat đều xếp hàng chung với tin nhắn: "vào nhóm"
+    //  mà xử lý sau "rời nhóm" thì nhóm đã rời lại hiện ra)
+    socket.on(
+      "conversation-updated",
+      inOrder((payload) =>
+        useChatStore.getState().applyConversationUpdate(payload),
+      ),
+    );
 
     // Mình vừa được thêm vào 1 nhóm (server đã cho socket vào room của nhóm)
-    socket.on("added-to-group", (conversation) => {
-      useChatStore.getState().receiveConvo(conversation);
+    socket.on(
+      "added-to-group",
+      inOrder((conversation: Conversation) =>
+        useChatStore.getState().receiveConvo(conversation),
+      ),
+    );
+
+    // ── Mã hóa đầu cuối: 1 người (hoặc chính mình ở máy khác) vừa bật / đổi khóa ──
+    socket.on("e2ee-key-changed", (payload) => {
+      useE2eeStore.getState().onKeyChanged(payload);
     });
 
     // Mình bị xoá khỏi nhóm, hoặc đã rời nhóm ở tab khác
-    socket.on("removed-from-group", ({ conversationId, reason }) => {
-      const { conversations, removeConvo } = useChatStore.getState();
-      const convo = conversations.find((c) => c._id === conversationId);
+    socket.on(
+      "removed-from-group",
+      inOrder(({ conversationId, reason }) => {
+        const { conversations, removeConvo } = useChatStore.getState();
+        const convo = conversations.find((c) => c._id === conversationId);
 
-      if (convo && reason === "removed") {
-        toast.info(`Bạn đã bị xoá khỏi nhóm "${convo.group?.name ?? ""}"`);
-      }
-      removeConvo(conversationId);
-    });
+        if (convo && reason === "removed") {
+          toast.info(`Bạn đã bị xoá khỏi nhóm "${convo.group?.name ?? ""}"`);
+        }
+        removeConvo(conversationId);
+      }),
+    );
 
     // Kết bạn / xoá bạn → mở / khoá khung chat 1-1 với người đó
-    socket.on("friend-added", ({ userId }) => {
-      useChatStore.getState().setFriendStatus(userId, true);
-    });
-    socket.on("friend-removed", ({ userId }) => {
-      useChatStore.getState().setFriendStatus(userId, false);
-      useFriendStore.setState((state) => ({
-        friends: state.friends.filter((f) => f._id !== userId),
-      }));
-    });
+    socket.on(
+      "friend-added",
+      inOrder(({ userId }) =>
+        useChatStore.getState().setFriendStatus(userId, true),
+      ),
+    );
+    socket.on(
+      "friend-removed",
+      inOrder(({ userId }) => {
+        useChatStore.getState().setFriendStatus(userId, false);
+        useFriendStore.setState((state) => ({
+          friends: state.friends.filter((f) => f._id !== userId),
+        }));
+      }),
+    );
 
     // ── Voice / video call (WebRTC signaling) ───────────────────────────────
     const call = useCallStore.getState();

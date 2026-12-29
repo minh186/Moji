@@ -379,6 +379,7 @@ export const markAsSeen = async (req, res) => {
       lastMessage: {
         _id: updated?.lastMessage._id,
         content: updated?.lastMessage.content,
+        encrypted: updated?.lastMessage.encrypted ?? null, // tin cuối đã mã hóa
         createdAt: updated?.lastMessage.createdAt,
         sender: {
           _id: updated?.lastMessage.senderId,
@@ -595,11 +596,9 @@ export const removeMember = async (req, res) => {
     const conversationId = conversation._id.toString();
 
     if (memberId === actor._id.toString()) {
-      return res
-        .status(400)
-        .json({
-          message: "Không thể tự xoá mình, hãy dùng chức năng Rời nhóm",
-        });
+      return res.status(400).json({
+        message: "Không thể tự xoá mình, hãy dùng chức năng Rời nhóm",
+      });
     }
 
     if (!findParticipant(conversation, memberId)) {

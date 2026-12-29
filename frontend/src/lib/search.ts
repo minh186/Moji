@@ -4,7 +4,8 @@
 const TONE_MARK = /[̀-ͯ]/; // dấu viết rời (kiểu gõ "Unicode tổ hợp")
 
 // Bỏ dấu: "Ặ" -> "a", "đ" -> "d"
-const removeTones = (text: string) =>
+// (export để tìm kiếm ngay trên máy trong chat mã hóa: lib/localSearch.ts)
+export const removeTones = (text: string) =>
   text
     .normalize("NFD") // tách chữ và dấu: "ặ" -> "a" + "˘" + "."
     .replace(/[̀-ͯ]/g, "") // xoá các dấu

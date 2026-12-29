@@ -5,8 +5,16 @@ import TypingIndicator from "./TypingIndicator";
 import AiStreamingBubble from "./AiStreamingBubble";
 import { useAiStore } from "@/stores/useAiStore";
 import { useAuthStore } from "@/stores/useAuthStore";
-import { findAiBot, getTypers } from "@/lib/conversation";
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useE2eeStore } from "@/stores/useE2eeStore";
+import {
+  findAiBot,
+  getOtherParticipant,
+  getParticipantName,
+  getTypers,
+} from "@/lib/conversation";
+import { getE2eeNotes } from "@/lib/message";
+import KeyChangedLine from "../e2ee/KeyChangedLine";
+import { Fragment, useEffect, useLayoutEffect, useRef, useState } from "react";
 import InfiniteScroll from "react-infinite-scroll-component";
 import { ArrowDown, Loader2 } from "lucide-react";
 import { toast } from "sonner";
@@ -61,6 +69,14 @@ const ChatWindowBody = () => {
   const typers = selectedConvo
     ? getTypers(selectedConvo, typingIds, aiBot)
     : [];
+  // Mã hóa đầu cuối (chỉ chat 1-1): tin nào chưa được mã hóa, khóa của bạn chat đổi từ tin nào
+  const peer =
+    selectedConvo?.type === "direct"
+      ? getOtherParticipant(selectedConvo, user?._id)
+      : null;
+  const peerKeys = useE2eeStore((s) => s.peerKeys[peer?._id ?? ""]);
+  const myKeys = useE2eeStore((s) => s.myKeys);
+  const e2eeNotes = getE2eeNotes(peer ? messages : [], myKeys, peerKeys);
   const key = `chat-scroll-${activeConversationId}`;
   // Moji AI đang viết dần câu trả lời (undefined = không viết gì)
   const { streamingText } = useAiStore();
@@ -335,6 +351,11 @@ const ChatWindowBody = () => {
             Đang tải tin nhắn mới hơn...
           </p>
         )}
+        {/* bạn chat vừa tạo khóa mới, chưa có tin nào dùng khóa đó
+            (đang có cảnh báo trên ô nhập thì thôi, khỏi báo 2 lần) */}
+        {e2eeNotes.keyChangedAtEnd && !hasNewer && !peerKeys?.changed && (
+          <KeyChangedLine peerName={getParticipantName(peer)} />
+        )}
         <InfiniteScroll
           dataLength={messages.length}
           next={fetchMoreMessages}
@@ -353,16 +374,22 @@ const ChatWindowBody = () => {
           }}
         >
           {reversedMessages.map((message, index) => (
-            <MessageItem
-              key={message._id ?? index}
-              message={message}
-              index={index}
-              messages={reversedMessages}
-              selectedConvo={selectedConvo}
-              lastMessageStatus={lastMessageStatus}
-              isHighlighted={message._id === highlightedId}
-              aiBot={aiBot}
-            />
+            <Fragment key={message._id ?? index}>
+              <MessageItem
+                message={message}
+                index={index}
+                messages={reversedMessages}
+                selectedConvo={selectedConvo}
+                lastMessageStatus={lastMessageStatus}
+                isHighlighted={message._id === highlightedId}
+                isUnencrypted={e2eeNotes.unencryptedIds.has(message._id)}
+                aiBot={aiBot}
+              />
+              {/* khung xếp ngược nên phần tử đứng SAU trong code hiện ở phía TRÊN tin này */}
+              {e2eeNotes.keyChangedIds.has(message._id) && (
+                <KeyChangedLine peerName={getParticipantName(peer)} />
+              )}
+            </Fragment>
           ))}
         </InfiniteScroll>
       </div>

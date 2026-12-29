@@ -11,10 +11,11 @@ import CallButtons from "../call/CallButtons";
 import GroupCallButtons from "../call/GroupCallButtons";
 import ConversationInfoSheet from "../conversationInfo/ConversationInfoSheet";
 import { Button } from "../ui/button";
-import { Info } from "lucide-react";
+import { Info, Lock } from "lucide-react";
 import { useState } from "react";
 import { getParticipantName } from "@/lib/conversation";
 import { cn } from "@/lib/utils";
+import { useE2eeStore } from "@/stores/useE2eeStore";
 
 const ChatWindowHeader = ({ chat }: { chat?: Conversation }) => {
   const { conversations, activeConversationId } = useChatStore();
@@ -22,6 +23,8 @@ const ChatWindowHeader = ({ chat }: { chat?: Conversation }) => {
   const { onlineUsers } = useSocketStore();
   // mở / đóng panel "Thông tin về đoạn chat" (bấm vào tên hoặc nút ⓘ)
   const [infoOpen, setInfoOpen] = useState(false);
+  const e2eeStatus = useE2eeStore((s) => s.status);
+  const peerKeys = useE2eeStore((s) => s.peerKeys);
 
   let otherUser;
 
@@ -45,6 +48,12 @@ const ChatWindowHeader = ({ chat }: { chat?: Conversation }) => {
 
     if (!user || !otherUser) return;
   }
+
+  // chat 1-1 và cả 2 người đã bật → tin nhắn chữ gửi đi được mã hóa đầu cuối
+  const isEncrypted =
+    chat.type === "direct" &&
+    e2eeStatus === "ready" &&
+    !!peerKeys[otherUser?._id ?? ""];
 
   return (
     <header className="sticky top-0 z-10 px-4 py-2 flex items-center bg-background">
@@ -117,6 +126,16 @@ const ChatWindowHeader = ({ chat }: { chat?: Conversation }) => {
                   ? getParticipantName(otherUser)
                   : chat.group?.name}
               </h2>
+              {isEncrypted && (
+                <p className="flex items-center gap-1 text-xs text-muted-foreground">
+                  <Lock className="size-3 shrink-0" />
+                  {/* header hẹp (điện thoại) thì ghi ngắn lại cho khỏi bị cắt chữ */}
+                  <span className="truncate @lg:hidden">Mã hóa đầu cuối</span>
+                  <span className="hidden truncate @lg:block">
+                    Tin nhắn chữ được mã hóa đầu cuối
+                  </span>
+                </p>
+              )}
               {isAi && (
                 <p className="text-xs text-muted-foreground truncate">
                   Trợ lý AI · có thể trả lời chưa chính xác

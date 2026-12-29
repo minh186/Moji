@@ -1,5 +1,6 @@
 import mongoose from "mongoose";
 import Message from "../models/Message.js";
+import { ENCRYPTED_PREVIEW } from "./e2eeHelper.js";
 
 // Nội dung preview hiển thị ở sidebar cho tin nhắn cuộc gọi
 const formatCallPreview = (call) => {
@@ -37,12 +38,12 @@ export const RECALLED_PREVIEW = "Tin nhắn đã bị thu hồi";
 // Nội dung preview của tin nhắn ở sidebar (text, ảnh, file đính kèm hoặc cuộc gọi)
 export const getMessagePreview = (message) => {
   if (message.isRecalled) return RECALLED_PREVIEW;
+  // tin đã mã hóa: server không đọc được, máy người dùng sẽ tự giải mã để hiện chữ thật
+  if (message.encrypted) return ENCRYPTED_PREVIEW;
   if (message.content) return message.content;
   if (message.imgUrl) return "📷 Đã gửi một ảnh";
   if (message.attachment) {
-    return (
-      ATTACHMENT_PREVIEWS[message.attachment.type] || "📎 Đã gửi một file"
-    );
+    return ATTACHMENT_PREVIEWS[message.attachment.type] || "📎 Đã gửi một file";
   }
   if (message.call) return formatCallPreview(message.call);
   return "";
@@ -108,6 +109,8 @@ export const updateConversationAfterCreateMessage = (
       content: lastMessageContent,
       senderId,
       createdAt: message.createdAt,
+      // tin đã mã hóa → gửi kèm bản mã để sidebar tự giải mã trên máy
+      encrypted: message.encrypted ?? null,
     },
   });
 
@@ -179,9 +182,13 @@ export const buildReplyTo = async (conversation, senderId, replyToId) => {
     messageId: original._id,
     senderId: original.senderId,
     // chữ dài thì chỉ lưu 200 ký tự đầu, trích dẫn chỉ hiện 1-2 dòng
-    content: getMessagePreview(original).slice(0, 200),
+    // (tin gốc đã mã hóa thì server không cắt được, để null và chép nguyên bản mã ở dưới)
+    content: original.encrypted
+      ? null
+      : getMessagePreview(original).slice(0, 200),
     imgUrl: original.imgUrl || null,
     isRecalled: false,
+    encrypted: original.encrypted ?? null,
   };
 };
 
