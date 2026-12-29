@@ -706,6 +706,37 @@ export const useChatStore = create<ChatState>()(
         }));
       },
 
+      // ── Giờ hoạt động gần nhất ("Hoạt động 5 phút trước") ──
+      setLastActive: (times) => {
+        set((state) => ({
+          conversations: state.conversations.map((c) =>
+            c.participants.some((p) => times[p._id])
+              ? {
+                  ...c,
+                  participants: c.participants.map((p) => ({
+                    ...p,
+                    lastActiveAt: times[p._id] ?? p.lastActiveAt,
+                  })),
+                }
+              : c,
+          ),
+        }));
+      },
+      refreshLastActive: async () => {
+        try {
+          const { conversations } = await chatService.fetchConversations();
+          const participants = conversations.flatMap((c) => c.participants);
+          // chỉ lấy giờ hoạt động, không thay cả danh sách chat đang hiện
+          get().setLastActive(
+            Object.fromEntries(
+              participants.map((p) => [p._id, p.lastActiveAt]),
+            ),
+          );
+        } catch (error) {
+          console.error("Lỗi xảy ra khi refreshLastActive", error);
+        }
+      },
+
       // ── "Đang nhập..." ──
       addTypingUser: (conversationId, userId) => {
         // mỗi lần nghe báo "typing" thì hẹn lại giờ tự tắt (6 giây)

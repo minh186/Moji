@@ -200,6 +200,11 @@ export interface ChatState {
   removeConvo: (conversationId: string) => void;
   // "friend-added" / "friend-removed": mở / khoá khung chat 1-1 với người đó
   setFriendStatus: (userId: string, isFriend: boolean) => void;
+  // "user-offline": có người vừa thoát app → nhớ giờ để hiện "Hoạt động ... phút trước"
+  // (times: id người dùng → giờ hoạt động gần nhất)
+  setLastActive: (times: Record<string, string | null | undefined>) => void;
+  // kết nối lại sau khi rớt mạng: có thể đã lỡ "user-offline" → hỏi lại server
+  refreshLastActive: () => Promise<void>;
   // "typing" / "stop-typing": 1 người bắt đầu / ngừng gõ trong 1 đoạn chat
   addTypingUser: (conversationId: string, userId: string) => void;
   removeTypingUser: (conversationId: string, userId: string) => void;

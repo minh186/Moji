@@ -5,20 +5,25 @@ import {
   updateConversationAfterCreateMessage,
 } from "./messageHelper.js";
 
+// Những field của mỗi thành viên gửi về cho frontend.
+// lastActiveAt: giờ hoạt động gần nhất, để hiện "Hoạt động 5 phút trước" ở chat 1-1
+export const PARTICIPANT_FIELDS = "displayName avatarUrl lastActiveAt";
+
 // Những field của user cần lấy kèm khi trả conversation về cho frontend
 export const CONVERSATION_POPULATE = [
-  { path: "participants.userId", select: "displayName avatarUrl" },
+  { path: "participants.userId", select: PARTICIPANT_FIELDS },
   { path: "seenBy", select: "displayName avatarUrl" },
   { path: "lastMessage.senderId", select: "displayName avatarUrl" },
 ];
 
 // Đổi participants (đã populate) sang dạng frontend dùng:
-// [{ _id, displayName, avatarUrl, joinedAt, nickname }]
+// [{ _id, displayName, avatarUrl, lastActiveAt, joinedAt, nickname }]
 export const formatParticipants = (conversation) =>
   (conversation.participants || []).map((p) => ({
     _id: p.userId?._id,
     displayName: p.userId?.displayName,
     avatarUrl: p.userId?.avatarUrl ?? null,
+    lastActiveAt: p.userId?.lastActiveAt ?? null,
     joinedAt: p.joinedAt,
     nickname: p.nickname ?? null,
   }));
@@ -45,7 +50,7 @@ export const formatConversation = async (conversationId) => {
 export const emitConversationUpdated = async (io, conversationId) => {
   const conversation = await Conversation.findById(conversationId)
     .select("group participants")
-    .populate({ path: "participants.userId", select: "displayName avatarUrl" })
+    .populate({ path: "participants.userId", select: PARTICIPANT_FIELDS })
     .lean();
 
   if (!conversation) return;

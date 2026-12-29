@@ -86,7 +86,10 @@ export const useSocketStore = create<SocketState>((set, get) => ({
       // Kết nối LẠI sau khi rớt mạng: trong lúc đó có thể đã lỡ thông báo khóa mã hóa đổi,
       // tin bị thu hồi... → kiểm tra lại khóa, giải mã lại, làm lại chỉ mục tìm kiếm
       const userId = useAuthStore.getState().user?._id;
-      if (hasConnectedBefore && userId) useE2eeStore.getState().init(userId);
+      if (hasConnectedBefore && userId) {
+        useE2eeStore.getState().init(userId);
+        useChatStore.getState().refreshLastActive(); // ai đã thoát app trong lúc đó
+      }
       hasConnectedBefore = true;
     });
 
@@ -115,6 +118,11 @@ export const useSocketStore = create<SocketState>((set, get) => ({
     // online users
     socket.on("online-users", (userIds) => {
       set({ onlineUsers: userIds });
+    });
+
+    // có người vừa thoát app (đóng hết các tab) → "Vừa hoạt động", "Hoạt động 5 phút trước"...
+    socket.on("user-offline", ({ userId, lastActiveAt }) => {
+      useChatStore.getState().setLastActive({ [userId]: lastActiveAt });
     });
 
     // new message

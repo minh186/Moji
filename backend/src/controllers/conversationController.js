@@ -10,6 +10,7 @@ import {
   findParticipant,
   formatConversation,
   formatParticipants,
+  PARTICIPANT_FIELDS,
 } from "../utils/conversationHelper.js";
 import { buildSearchPattern } from "../utils/searchHelper.js";
 
@@ -91,7 +92,7 @@ export const createConversation = async (req, res) => {
 
     // nếu conversation tạo xong, nạp thêm thông tin user cho các trường liên quan
     await conversation.populate([
-      { path: "participants.userId", select: "displayName avatarUrl" },
+      { path: "participants.userId", select: PARTICIPANT_FIELDS },
       { path: "seenBy", select: "displayName avatarUrl" },
       { path: "lastMessage.senderId", select: "displayName avatarUrl" },
     ]);
@@ -132,7 +133,7 @@ export const getConversations = async (req, res) => {
       .sort({ lastMessageAt: -1, updatedAt: -1 })
       .populate({
         path: "participants.userId",
-        select: "displayName avatarUrl",
+        select: PARTICIPANT_FIELDS,
       })
       .populate({
         path: "lastMessage.senderId",

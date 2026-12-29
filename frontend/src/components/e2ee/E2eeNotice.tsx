@@ -30,7 +30,8 @@ const NoticeButton = ({
 
 // Dòng nhắc nằm ngay trên ô nhập của chat 1-1, chỉ hiện khi có việc cần biết:
 // chưa nhập PIN, tin gửi đi CHƯA được mã hóa, hoặc khóa của người kia vừa đổi.
-// (mọi thứ bình thường thì header có dòng "Tin nhắn được mã hóa đầu cuối", không cần nhắc)
+// (mọi thứ bình thường thì không cần nhắc, chỉ có dòng "Tin nhắn được mã hóa đầu cuối"
+// trong panel thông tin đoạn chat, mở bằng nút ⓘ)
 const E2eeNotice = ({ peerId, peerName }: E2eeNoticeProps) => {
   const status = useE2eeStore((s) => s.status);
   // null = đã hỏi server và người kia chưa bật (undefined = chưa hỏi xong)

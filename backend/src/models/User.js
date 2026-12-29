@@ -45,6 +45,12 @@ const userSchema = new mongoose.Schema(
       type: Boolean,
       default: false,
     },
+    // Giờ hoạt động gần nhất (lúc vào app, rồi lúc thoát app), để bạn chat thấy
+    // "Hoạt động 5 phút trước". null = chưa vào app lần nào từ khi có chức năng này
+    lastActiveAt: {
+      type: Date,
+      default: null,
+    },
     // ── Mã hóa đầu cuối (E2EE) ──
     // Server chỉ giữ KHÓA CÔNG KHAI (ai cũng được xem) và 1 bản sao lưu khóa bí mật
     // ĐÃ BỊ KHÓA bằng mã PIN. Mã PIN không bao giờ được gửi lên server.

@@ -1,6 +1,7 @@
 import { Server } from "socket.io";
 import http from "http";
 import express from "express";
+import User from "../models/User.js";
 import { socketAuthMiddleware } from "../middlewares/socketMiddleware.js";
 import { getUserConversationsForSocketIO } from "../controllers/conversationController.js";
 import { registerCallHandlers } from "./callHandler.js";
@@ -31,6 +32,21 @@ const onlineUsers = new Map(); // {userId: Set<socketId>}
 // kiểm tra user có đang online không
 const isUserOnline = (userId) => onlineUsers.has(userId.toString());
 
+// Ghi giờ hoạt động gần nhất của 1 người vào database.
+// Nơi gọi không chờ (await) nên phải bắt lỗi ngay ở đây, lỗi không ai bắt sẽ làm tắt server
+const saveLastActive = async (userId, lastActiveAt) => {
+  try {
+    // timestamps: false → giữ nguyên updatedAt, vì đây không phải là sửa hồ sơ
+    await User.updateOne(
+      { _id: userId },
+      { lastActiveAt },
+      { timestamps: false },
+    );
+  } catch (error) {
+    console.error("Lỗi khi lưu giờ hoạt động", error);
+  }
+};
+
 // socket lắng nghe sự kiện kết nối
 io.on("connection", async (socket) => {
   const user = socket.user;
@@ -58,6 +74,34 @@ io.on("connection", async (socket) => {
   // thông báo cho client biết có người mới online
   io.emit("online-users", Array.from(onlineUsers.keys()));
 
+  // Lưu giờ ngay từ lúc vào app: lỡ server bị tắt đột ngột (không kịp chạy hàm
+  // "disconnecting" ở dưới) thì vẫn còn giờ này để hiện
+  saveLastActive(userId, new Date());
+
+  // ── Thoát app: đóng tab, đăng xuất, mất mạng ──
+  // Phải đăng ký TRƯỚC lệnh await bên dưới. Nếu đăng ký sau, ai vào rồi thoát ngay
+  // trong lúc server còn chờ database thì không có hàm nào chạy → bị tính là online mãi.
+  // Dùng "disconnecting" (chạy ngay trước "disconnect") vì lúc này socket vẫn còn ở trong
+  // các phòng chat, nhờ vậy biết cần báo cho ai.
+  socket.on("disconnecting", () => {
+    // xóa socket khỏi map, user chỉ offline khi không còn tab nào kết nối
+    const sockets = onlineUsers.get(userId);
+    sockets?.delete(socket.id);
+    if (sockets?.size === 0) {
+      onlineUsers.delete(userId);
+
+      // báo giờ thoát cho những người có chung đoạn chat → họ thấy "Hoạt động ... trước"
+      const lastActiveAt = new Date();
+      socket
+        .to([...socket.rooms])
+        .emit("user-offline", { userId, lastActiveAt });
+      saveLastActive(userId, lastActiveAt);
+    }
+    // cập nhật lại danh sách online
+    io.emit("online-users", Array.from(onlineUsers.keys()));
+    console.log(`socket disconnected: ${socket.id}`);
+  });
+
   // lấy danh sách conversation id của user
   const conversationIds = await getUserConversationsForSocketIO(user._id);
   // cho user join vào từng room tương ứng
@@ -81,18 +125,6 @@ io.on("connection", async (socket) => {
 
   // "đang nhập..." khi có người đang gõ tin nhắn
   registerTypingHandlers(io, socket);
-
-  socket.on("disconnect", () => {
-    // xóa socket khỏi map, user chỉ offline khi không còn tab nào kết nối
-    const sockets = onlineUsers.get(userId);
-    sockets?.delete(socket.id);
-    if (sockets?.size === 0) {
-      onlineUsers.delete(userId);
-    }
-    // cập nhật lại danh sách online
-    io.emit("online-users", Array.from(onlineUsers.keys()));
-    console.log(`socket disconnected: ${socket.id}`);
-  });
 });
 
 export { io, app, server, isUserOnline };

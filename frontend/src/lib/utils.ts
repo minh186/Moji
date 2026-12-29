@@ -29,6 +29,19 @@ export const formatOnlineTime = (date: Date) => {
   }
 };
 
+// "5 phút trước", "2 giờ trước", "3 ngày trước". Chưa tới 1 phút thì trả về null
+// (kể cả số âm, khi đồng hồ máy này chạy chậm hơn đồng hồ server một chút)
+export const formatTimeAgo = (date: Date, now: number) => {
+  const minutes = Math.floor((now - date.getTime()) / (1000 * 60));
+  if (minutes < 1) return null;
+  if (minutes < 60) return `${minutes} phút trước`;
+
+  const hours = Math.floor(minutes / 60);
+  if (hours < 24) return `${hours} giờ trước`;
+
+  return `${Math.floor(hours / 24)} ngày trước`;
+};
+
 export const formatMessageTime = (date: Date) => {
   const now = new Date();
 

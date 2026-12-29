@@ -5,17 +5,17 @@ import { useAuthStore } from "@/stores/useAuthStore";
 import { Separator } from "../ui/separator";
 import UserAvatar from "./UserAvatar";
 import StatusBadge from "./StatusBadge";
+import ActivityText from "./ActivityText";
 import GroupChatAvatar from "./GroupChatAvatar";
 import { useSocketStore } from "@/stores/useSocketStore";
 import CallButtons from "../call/CallButtons";
 import GroupCallButtons from "../call/GroupCallButtons";
 import ConversationInfoSheet from "../conversationInfo/ConversationInfoSheet";
 import { Button } from "../ui/button";
-import { Info, Lock } from "lucide-react";
+import { Info } from "lucide-react";
 import { useState } from "react";
 import { getParticipantName } from "@/lib/conversation";
 import { cn } from "@/lib/utils";
-import { useE2eeStore } from "@/stores/useE2eeStore";
 
 const ChatWindowHeader = ({ chat }: { chat?: Conversation }) => {
   const { conversations, activeConversationId } = useChatStore();
@@ -23,8 +23,6 @@ const ChatWindowHeader = ({ chat }: { chat?: Conversation }) => {
   const { onlineUsers } = useSocketStore();
   // mở / đóng panel "Thông tin về đoạn chat" (bấm vào tên hoặc nút ⓘ)
   const [infoOpen, setInfoOpen] = useState(false);
-  const e2eeStatus = useE2eeStore((s) => s.status);
-  const peerKeys = useE2eeStore((s) => s.peerKeys);
 
   let otherUser;
 
@@ -49,28 +47,23 @@ const ChatWindowHeader = ({ chat }: { chat?: Conversation }) => {
     if (!user || !otherUser) return;
   }
 
-  // chat 1-1 và cả 2 người đã bật → tin nhắn gửi đi (chữ, ảnh, file...) được mã hóa đầu cuối
-  const isEncrypted =
-    chat.type === "direct" &&
-    e2eeStatus === "ready" &&
-    !!peerKeys[otherUser?._id ?? ""];
-
   return (
-    <header className="sticky top-0 z-10 px-4 py-2 flex items-center bg-background">
+    <header className="sticky top-0 z-10 px-2 md:px-4 py-2 flex items-center bg-background">
       {/* @container: cho các phần tử bên trong biết header rộng bao nhiêu (container query).
-          @[22rem]:  = khi header rộng từ 22rem (352px) trở lên
-          @lg:       = khi header rộng từ 32rem (512px) trở lên
-          Header hẹp (chia đôi màn hình) thì bỏ bớt khoảng trống để còn chỗ hiện tên. */}
+          @md: = khi header rộng từ 28rem (448px) trở lên
+          @lg: = khi header rộng từ 32rem (512px) trở lên
+          Header hẹp (điện thoại, chia đôi màn hình) thì bỏ bớt khoảng trống
+          để còn chỗ hiện tên và "Hoạt động ... phút trước". */}
       <div className="@container flex items-center gap-2 w-full min-w-0">
         <SidebarTrigger className="-ml-1 text-foreground" />
         <Separator
           orientation="vertical"
-          className="hidden @[22rem]:block mr-2 data-[orientation=vertical]:h-4"
+          className="hidden @md:block mr-2 data-[orientation=vertical]:h-4"
         />
 
         {/* khung hẹp: tên nhóm / tên bạn bè co lại và hiện "..." (truncate),
             còn avatar và các nút gọi / thông tin giữ nguyên kích thước (shrink-0) */}
-        <div className="py-2 @[22rem]:px-2 w-full min-w-0 flex items-center gap-2 @[22rem]:gap-3">
+        <div className="py-2 @md:px-2 w-full min-w-0 flex items-center gap-2 @md:gap-3">
           {/* avatar + tên: bấm vào để mở panel thông tin đoạn chat
               (chat với Moji AI không có panel thông tin nên không bấm được) */}
           <button
@@ -78,7 +71,7 @@ const ChatWindowHeader = ({ chat }: { chat?: Conversation }) => {
             title={isAi ? undefined : "Thông tin về đoạn chat"}
             disabled={isAi}
             onClick={() => setInfoOpen(true)}
-            className="flex flex-1 min-w-0 items-center gap-2 @[22rem]:gap-3 rounded-lg -m-1 p-1 text-left enabled:hover:bg-muted/60 transition-colors"
+            className="flex flex-1 min-w-0 items-center gap-2 @md:gap-3 rounded-lg -m-1 p-1 text-left enabled:hover:bg-muted/60 transition-colors"
           >
             {/* avatar
                 Nhóm: avatar khá rộng (tới 4 hình chồng nhau) nên khi header hẹp hơn
@@ -126,14 +119,9 @@ const ChatWindowHeader = ({ chat }: { chat?: Conversation }) => {
                   ? getParticipantName(otherUser)
                   : chat.group?.name}
               </h2>
-              {isEncrypted && (
-                <p className="flex items-center gap-1 text-xs text-muted-foreground">
-                  <Lock className="size-3 shrink-0" />
-                  {/* header hẹp (điện thoại) thì ghi ngắn lại cho khỏi bị cắt chữ */}
-                  <span className="truncate @lg:hidden">Mã hóa đầu cuối</span>
-                  <span className="hidden truncate @lg:block">
-                    Tin nhắn được mã hóa đầu cuối
-                  </span>
+              {chat.type === "direct" && (
+                <p className="text-xs text-muted-foreground">
+                  <ActivityText participant={otherUser} />
                 </p>
               )}
               {isAi && (

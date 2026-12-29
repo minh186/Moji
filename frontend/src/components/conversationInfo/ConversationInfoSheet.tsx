@@ -4,6 +4,7 @@ import {
   ChevronRight,
   FileText,
   Image,
+  Lock,
   LogOut,
   PenLine,
   Search,
@@ -24,6 +25,7 @@ import {
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "../ui/tabs";
 import { Button } from "../ui/button";
 import UserAvatar from "../chat/UserAvatar";
+import ActivityText from "../chat/ActivityText";
 import GroupChatAvatar from "../chat/GroupChatAvatar";
 import InfoMenuItem from "./InfoMenuItem";
 import NicknameDialog from "./NicknameDialog";
@@ -38,7 +40,6 @@ import { useE2eeStore } from "@/stores/useE2eeStore";
 import { useAuthStore } from "@/stores/useAuthStore";
 import { useChatStore } from "@/stores/useChatStore";
 import { useFriendStore } from "@/stores/useFriendStore";
-import { useSocketStore } from "@/stores/useSocketStore";
 import {
   getConversationName,
   getOtherParticipant,
@@ -82,7 +83,6 @@ const ConversationInfoSheet = ({
   const { user } = useAuthStore();
   const { leaveGroup } = useChatStore();
   const { removeFriend } = useFriendStore();
-  const { onlineUsers } = useSocketStore();
 
   const [view, setView] = useState<View>("main");
   const [attachmentTab, setAttachmentTab] =
@@ -95,9 +95,10 @@ const ConversationInfoSheet = ({
   const otherUser = isGroup ? null : getOtherParticipant(convo, user?._id);
   const name = getConversationName(convo, user?._id);
 
-  // mã hóa đầu cuối (chỉ chat 1-1)
+  // chat 1-1 và cả 2 người đã bật → tin nhắn gửi đi (chữ, ảnh, file...) được mã hóa đầu cuối
   const e2eeStatus = useE2eeStore((s) => s.status);
   const peerKeys = useE2eeStore((s) => s.peerKeys[otherUser?._id ?? ""]);
+  const isEncrypted = !isGroup && e2eeStatus === "ready" && !!peerKeys;
 
   const closeDialog = (value: boolean) => !value && setDialog(null);
 
@@ -175,13 +176,23 @@ const ConversationInfoSheet = ({
                 )}
                 <SheetTitle className="mt-2 text-lg">{name}</SheetTitle>
                 <SheetDescription>
-                  {isGroup
-                    ? `${convo.participants.length} thành viên`
-                    : onlineUsers.includes(otherUser?._id ?? "")
-                      ? "Đang hoạt động"
-                      : "Không hoạt động"}
+                  {isGroup ? (
+                    `${convo.participants.length} thành viên`
+                  ) : (
+                    <ActivityText
+                      participant={otherUser}
+                      className="justify-center"
+                    />
+                  )}
                 </SheetDescription>
               </SheetHeader>
+
+              {isEncrypted && (
+                <p className="flex items-center justify-center gap-1 px-4 pb-4 text-xs text-muted-foreground">
+                  <Lock className="size-3 shrink-0" />
+                  Tin nhắn được mã hóa đầu cuối
+                </p>
+              )}
 
               {/* ── Nút tròn "Tìm kiếm" dưới tên (giống Messenger) ── */}
               <div className="flex justify-center pb-4">
@@ -257,7 +268,7 @@ const ConversationInfoSheet = ({
                 </section>
 
                 {/* ── Mã hóa đầu cuối (chỉ chat 1-1, khi cả 2 bên đã có khóa) ── */}
-                {!isGroup && e2eeStatus === "ready" && peerKeys && (
+                {isEncrypted && (
                   <section>
                     <h3 className="px-2 pb-1 text-xs font-semibold uppercase text-muted-foreground">
                       Mã hóa đầu cuối

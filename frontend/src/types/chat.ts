@@ -4,6 +4,7 @@ export interface Participant {
   _id: string;
   displayName: string;
   avatarUrl?: string | null;
+  lastActiveAt?: string | null; // giờ hoạt động gần nhất (null = chưa có, xem ActivityText)
   joinedAt: string;
   nickname?: string | null; // biệt danh trong cuộc trò chuyện (mọi thành viên đều thấy)
 }
