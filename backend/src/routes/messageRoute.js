@@ -5,6 +5,7 @@ import {
   uploadMessageFile,
   uploadMessageVideo,
   uploadMessageAudio,
+  uploadEncryptedFile,
   sendDirectMessage,
   sendGroupMessage,
   reactToMessage,
@@ -22,6 +23,7 @@ import {
   uploadFile,
   uploadVideo,
   uploadAudio,
+  uploadEncrypted,
 } from "../middlewares/uploadMiddleware.js";
 import {
   checkMessageAccess,
@@ -34,6 +36,7 @@ const router = express.Router();
 // Upload file lên Cloudinary trước, nhận về link rồi mới gửi message:
 // - ảnh: trả về imgUrl
 // - tài liệu / video / ghi âm: trả về attachment
+// - file đã mã hóa đầu cuối (chat 1-1, loại nào cũng vậy): trả về url của bản mã
 // handleUpload: đổi lỗi upload (file quá lớn, sai định dạng) thành lỗi 400 dễ hiểu
 // (các route này được bảo vệ bởi protectedRoute ở server.js)
 router.post(
@@ -55,6 +58,11 @@ router.post(
   "/upload-audio",
   handleUpload(uploadAudio.single("audio")),
   uploadMessageAudio,
+);
+router.post(
+  "/upload-encrypted",
+  handleUpload(uploadEncrypted.single("file")),
+  uploadEncryptedFile,
 );
 
 // checkDirectConversation: kiểm tra conversationId client gửi lên đúng là

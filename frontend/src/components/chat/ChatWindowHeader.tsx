@@ -49,7 +49,7 @@ const ChatWindowHeader = ({ chat }: { chat?: Conversation }) => {
     if (!user || !otherUser) return;
   }
 
-  // chat 1-1 và cả 2 người đã bật → tin nhắn chữ gửi đi được mã hóa đầu cuối
+  // chat 1-1 và cả 2 người đã bật → tin nhắn gửi đi (chữ, ảnh, file...) được mã hóa đầu cuối
   const isEncrypted =
     chat.type === "direct" &&
     e2eeStatus === "ready" &&
@@ -132,7 +132,7 @@ const ChatWindowHeader = ({ chat }: { chat?: Conversation }) => {
                   {/* header hẹp (điện thoại) thì ghi ngắn lại cho khỏi bị cắt chữ */}
                   <span className="truncate @lg:hidden">Mã hóa đầu cuối</span>
                   <span className="hidden truncate @lg:block">
-                    Tin nhắn chữ được mã hóa đầu cuối
+                    Tin nhắn được mã hóa đầu cuối
                   </span>
                 </p>
               )}

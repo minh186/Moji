@@ -1,5 +1,5 @@
 import api from "@/lib/axios";
-import type { AxiosProgressEvent } from "axios";
+import axios, { type AxiosProgressEvent } from "axios";
 import type {
   Attachment,
   ConversationResponse,
@@ -132,6 +132,37 @@ export const chatService = {
     return res.data.attachment as Attachment;
   },
 
+  // ─── File đã mã hóa đầu cuối (chat 1-1) ────────────────────────────────────
+
+  // Upload 1 phần (đã mã hóa) của file, trả về link của bản mã
+  async uploadEncryptedPart(
+    part: Blob,
+    onProgress?: UploadProgressHandler,
+  ): Promise<string> {
+    const formData = new FormData();
+    formData.append("file", part);
+    const res = await uploadForm(
+      "/messages/upload-encrypted",
+      formData,
+      onProgress,
+    );
+    return res.data.url as string;
+  },
+
+  // Tải 1 phần bản mã thẳng từ Cloudinary về (lib/encryptedFiles.ts sẽ giải mã).
+  // Dùng axios thường chứ không dùng `api`: api tự gắn accessToken vào request,
+  // mà Cloudinary không phải server của Moji nên không được thấy token
+  async downloadEncryptedPart(
+    url: string,
+    onProgress?: (loadedBytes: number) => void,
+  ): Promise<ArrayBuffer> {
+    const res = await axios.get(url, {
+      responseType: "arraybuffer",
+      onDownloadProgress: (event) => onProgress?.(event.loaded),
+    });
+    return res.data;
+  },
+
   async sendDirectMessage(
     recipientId: string,
     content: string = "",
@@ -139,7 +170,7 @@ export const chatService = {
     conversationId?: string,
     attachment?: Attachment,
     replyToId?: string, // id tin nhắn đang trả lời
-    encrypted?: EncryptedPayload | null, // chữ đã mã hóa (khi đó content = "")
+    encrypted?: EncryptedPayload | null, // nội dung đã mã hóa (khi đó content = "")
   ) {
     const res = await api.post("/messages/direct", {
       recipientId,

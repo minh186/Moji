@@ -1,11 +1,13 @@
 import { Reply } from "lucide-react";
 import { toast } from "sonner";
 import { cn } from "@/lib/utils";
+import { getImage } from "@/lib/attachment";
 import { RECALLED_TEXT } from "@/lib/message";
 import { findSender, getParticipantName } from "@/lib/conversation";
 import type { Conversation, Message, Participant } from "@/types/chat";
 import { useAuthStore } from "@/stores/useAuthStore";
 import { useChatStore } from "@/stores/useChatStore";
+import MediaThumb from "../chat/MediaThumb";
 
 interface ReplyQuoteProps {
   message: Message; // tin TRẢ LỜI (có field replyTo)
@@ -36,8 +38,9 @@ const ReplyQuote = ({ message, convo, aiBot }: ReplyQuoteProps) => {
   // tự trả lời tin của chính mình
   const target =
     replyTo.senderId === message.senderId ? "chính mình" : original;
-  // Mã hóa đầu cuối: tin trả lời đã mã hóa nhưng tin gốc thì không (ảnh, file, tin gửi từ trước
-  // khi bật mã hóa). Chữ trích dẫn lúc này do server đưa, máy không kiểm tra được → ghi rõ ra
+  const image = getImage(replyTo); // tin gốc là ảnh → hiện ảnh nhỏ
+  // Mã hóa đầu cuối: tin trả lời đã mã hóa nhưng tin gốc thì không (gửi từ trước khi bật mã hóa).
+  // Chữ trích dẫn lúc này do server đưa, máy không kiểm tra được → ghi rõ ra
   const isUnencrypted =
     !!message.encrypted && !replyTo.encrypted && !replyTo.isRecalled;
 
@@ -71,12 +74,11 @@ const ReplyQuote = ({ message, convo, aiBot }: ReplyQuoteProps) => {
         title={replyTo.isRecalled ? undefined : "Xem tin nhắn gốc"}
         className="flex max-w-full items-center gap-2 rounded-2xl bg-muted-foreground/10 px-3 pt-2 pb-5 text-left text-sm text-muted-foreground enabled:cursor-pointer enabled:hover:bg-muted/70"
       >
-        {replyTo.imgUrl && (
-          <img
-            src={replyTo.imgUrl}
+        {image && (
+          <MediaThumb
+            attachment={image}
             alt="Ảnh được trả lời"
-            className="size-10 shrink-0 rounded-md object-cover"
-            loading="lazy"
+            className="size-10 shrink-0 rounded-md"
           />
         )}
         <span

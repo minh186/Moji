@@ -18,6 +18,8 @@
 // 5. Khóa công khai nằm trong tin nhắn thì ai cũng ghi vào được. Nên trước khi tin 1 tin là
 //    của Lan, phải so khóa trong tin với khóa mà máy này đã ghi nhớ của Lan
 //    (stores/useE2eeStore.ts, hàm tryDecrypt).
+// 6. Ảnh, video, file, ghi âm: mỗi file có 1 khóa riêng, khóa đó được gửi trong tin nhắn
+//    mã hóa như chữ (lib/e2eeFile.ts).
 // ═════════════════════════════════════════════════════════════════════════════
 
 import type { DecryptError, EncryptedPayload } from "@/types/chat";
@@ -27,7 +29,7 @@ import type { KeyPair } from "@/types/e2ee";
 export const isE2eeSupported = () =>
   !!globalThis.crypto?.subtle && !!globalThis.indexedDB;
 
-const subtle = () => {
+export const subtle = () => {
   if (!globalThis.crypto?.subtle) {
     throw new Error("Trình duyệt này không hỗ trợ mã hóa (cần mở bằng https)");
   }
@@ -37,7 +39,9 @@ const subtle = () => {
 // mảng bytes thường (TypeScript cần ghi rõ ArrayBuffer thì Web Crypto mới nhận)
 export type Bytes = Uint8Array<ArrayBuffer>;
 
-export const E2EE_VERSION = 1;
+// Số "v" của tin đã mã hóa, cho biết bên trong là gì:
+export const E2EE_TEXT = 1; // chữ
+export const E2EE_FILE = 2; // thông tin của 1 file: tên, loại, khóa mở file (lib/e2eeFile.ts)
 
 // PBKDF2: biến mã PIN 6 số thành khóa. Lặp 600.000 lần (mức OWASP khuyên cho SHA-256)
 // để mỗi lần đoán thử 1 PIN tốn thời gian: máy tính thường đoán hết 1 triệu PIN mất nhiều
@@ -68,9 +72,9 @@ export const toBase64 = (data: ArrayBuffer | Bytes) => {
 export const fromBase64 = (text: string) =>
   Uint8Array.from(atob(text), (c) => c.charCodeAt(0));
 
-const utf8 = (text: string) => new TextEncoder().encode(text);
+export const utf8 = (text: string) => new TextEncoder().encode(text);
 
-const randomBytes = (length: number) =>
+export const randomBytes = (length: number) =>
   crypto.getRandomValues(new Uint8Array(length));
 
 // ─── 1. Cặp khóa của tài khoản ───────────────────────────────────────────────
@@ -225,15 +229,17 @@ export const clearChatKeyCache = () => chatKeyCache.clear();
 
 // "Dữ liệu đi kèm" (AAD): không bị mã hóa nhưng bị KHÓA CHẶT vào bản mã.
 // Ai sửa 1 trong các giá trị này (vd server đổi senderId để giả làm người khác gửi,
-// hoặc đổi khóa công khai trong tin) thì giải mã sẽ báo lỗi ngay
-const buildAad = (senderId: string, sk: string, rk: string) =>
-  utf8(`moji-e2ee-v${E2EE_VERSION}|${senderId}|${sk}|${rk}`);
+// đổi khóa công khai trong tin, hay đổi v để tin chữ bị hiểu thành file) thì giải mã sẽ báo lỗi
+const buildAad = (v: number, senderId: string, sk: string, rk: string) =>
+  utf8(`moji-e2ee-v${v}|${senderId}|${sk}|${rk}`);
 
-// ─── 4. Mã hóa / giải mã 1 tin nhắn chữ ──────────────────────────────────────
+// ─── 4. Mã hóa / giải mã nội dung 1 tin nhắn ─────────────────────────────────
+// (chữ người dùng gõ, hoặc thông tin của file ở dạng JSON)
 export const encryptText = async (
   text: string,
   me: KeyPair & { userId: string },
   peerPublicKey: string,
+  v = E2EE_TEXT,
 ): Promise<EncryptedPayload> => {
   const key = await getChatKey(me.privateKey, me.publicKey, peerPublicKey);
   // IV (số dùng 1 lần): 12 byte ngẫu nhiên, mỗi tin 1 số khác.
@@ -243,14 +249,14 @@ export const encryptText = async (
     {
       name: "AES-GCM",
       iv,
-      additionalData: buildAad(me.userId, me.publicKey, peerPublicKey),
+      additionalData: buildAad(v, me.userId, me.publicKey, peerPublicKey),
     },
     key,
     utf8(text),
   );
 
   return {
-    v: E2EE_VERSION,
+    v,
     sk: me.publicKey, // khóa của người gửi (mình)
     rk: peerPublicKey, // khóa của người nhận
     iv: toBase64(iv),
@@ -267,7 +273,8 @@ export const decryptText = async (
   myKey: KeyPair,
   peerPublicKey: string,
 ): Promise<string> => {
-  if (payload.v !== E2EE_VERSION) throw new Error("Phiên bản mã hóa lạ");
+  const { v, sk, rk } = payload;
+  if (v !== E2EE_TEXT && v !== E2EE_FILE) throw new Error("Loại tin mã hóa lạ");
 
   const key = await getChatKey(
     myKey.privateKey,
@@ -278,7 +285,7 @@ export const decryptText = async (
     {
       name: "AES-GCM",
       iv: fromBase64(payload.iv),
-      additionalData: buildAad(senderId, payload.sk, payload.rk),
+      additionalData: buildAad(v, senderId, sk, rk),
     },
     key,
     fromBase64(payload.ct),

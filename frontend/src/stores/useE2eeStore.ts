@@ -7,6 +7,8 @@ import {
   DECRYPT_PLACEHOLDERS,
   decryptText,
   derivePinKeys,
+  E2EE_FILE,
+  E2EE_TEXT,
   E2eeSendError,
   ENCRYPTED_PREVIEW,
   encryptText,
@@ -28,6 +30,8 @@ import {
   saveMyKeys,
   savePeerKeys,
 } from "@/lib/e2eeKeyStorage";
+import { getFileAddress, joinFile, parseFileSecret } from "@/lib/e2eeFile";
+import { clearOpenFiles } from "@/lib/encryptedFiles";
 import type { E2eeState } from "@/types/store";
 import type {
   KeyPair,
@@ -37,6 +41,7 @@ import type {
   PeerKeysInfo,
 } from "@/types/e2ee";
 import type {
+  Attachment,
   Conversation,
   DecryptError,
   EncryptedPayload,
@@ -47,6 +52,7 @@ import { useAuthStore } from "./useAuthStore";
 import { useChatStore } from "./useChatStore";
 import { clearLocalSearch } from "@/lib/localSearch";
 import { getOtherParticipant } from "@/lib/conversation";
+import { FILE_PREVIEWS } from "@/lib/message";
 import { getErrorMessage } from "@/lib/utils";
 
 // ═════════════════════════════════════════════════════════════════════════════
@@ -57,7 +63,7 @@ import { getErrorMessage } from "@/lib/utils";
 // nên server xấu có thể đưa khóa giả, hoặc nói "người này chưa bật mã hóa". Vì vậy máy:
 // 1. ghi nhớ khóa của từng người (peerKeys), khóa đổi thì hiện cảnh báo
 // 2. chỉ hiện tin nhắn khi khóa trong tin đúng là khóa đã ghi nhớ của người đó
-// 3. đã từng thấy khóa của ai thì không bao giờ quay về gửi chữ thường cho người đó
+// 3. đã từng thấy khóa của ai thì không bao giờ quay về gửi tin không mã hóa cho người đó
 // ═════════════════════════════════════════════════════════════════════════════
 
 // đã tự mở hộp thoại "Bật mã hóa" trong phiên này chưa (bấm "Để sau" thì không hỏi lại)
@@ -458,36 +464,76 @@ export const useE2eeStore = create<E2eeState>((set, get) => {
     }
   };
 
+  // Giải mã nội dung chính của 1 tin (hoặc của tin được trích dẫn). Trả về các field để điền
+  // vào tin: tin chữ có content, tin file có attachment (đủ khóa để mở file).
+  // file: link bản mã do server gửi kèm (tin chữ thì không có)
+  const openContent = async (
+    payload: EncryptedPayload,
+    senderId: string,
+    peerId: string | undefined,
+    file: Attachment | null | undefined,
+  ) => {
+    const { text, error } = await tryDecrypt(payload, senderId, peerId);
+    // chưa mở được: chỉ giữ link bản mã, để lúc có khóa thì giải mã lại
+    const failed = (decryptError: DecryptError) => ({
+      content: DECRYPT_PLACEHOLDERS[decryptError],
+      decryptError,
+      attachment: file ? getFileAddress(file) : null,
+    });
+
+    if (text === null) return failed(error);
+    if (payload.v !== E2EE_FILE) {
+      return { content: text, decryptError: null, attachment: null };
+    }
+    const secret = parseFileSecret(text);
+    const attachment = file && secret && joinFile(file, secret);
+    return attachment
+      ? { content: null, decryptError: null, attachment }
+      : failed("broken");
+  };
+
+  // Chữ ngắn để hiện ở sidebar và trong trích dẫn
+  const openPreview = async (
+    payload: EncryptedPayload,
+    senderId: string,
+    peerId: string | undefined,
+  ) => {
+    const { text } = await tryDecrypt(payload, senderId, peerId);
+    if (text === null) return ENCRYPTED_PREVIEW;
+    if (payload.v !== E2EE_FILE) return text;
+    const type = parseFileSecret(text)?.type;
+    return type ? FILE_PREVIEWS[type] : ENCRYPTED_PREVIEW;
+  };
+
   const decryptOne = async (message: Message) => {
-    const { encrypted, replyTo } = message;
+    const { encrypted, replyTo, senderId } = message;
     const peerId = findPeerId(message.conversationId);
     let result = message;
 
     if (encrypted && !message.isRecalled) {
-      const { text, error } = await tryDecrypt(
-        encrypted,
-        message.senderId,
-        peerId,
-      );
       result = {
         ...result,
-        content: text ?? DECRYPT_PLACEHOLDERS[error!],
-        decryptError: error,
+        ...(await openContent(encrypted, senderId, peerId, message.attachment)),
+        // tin mã hóa không bao giờ kèm ảnh thường. Có thì là do server tự gắn vào → bỏ
+        imgUrl: null,
       };
     }
 
     // trích dẫn tin gốc đã mã hóa (chỉ hiện 200 ký tự đầu như tin thường)
     if (replyTo?.encrypted && !replyTo.isRecalled) {
-      const { text } = await tryDecrypt(
-        replyTo.encrypted,
-        replyTo.senderId,
-        peerId,
-      );
+      const quoted = [replyTo.encrypted, replyTo.senderId, peerId] as const;
+      const content = await openPreview(...quoted);
+      // ảnh đã mã hóa: có thêm link bản mã → hiện được ảnh nhỏ
+      const image =
+        replyTo.attachment &&
+        (await openContent(...quoted, replyTo.attachment));
       result = {
         ...result,
         replyTo: {
           ...replyTo,
-          content: text ? text.slice(0, 200) : ENCRYPTED_PREVIEW,
+          content: content.slice(0, 200),
+          imgUrl: null,
+          attachment: image ? image.attachment : null,
         },
       };
     }
@@ -500,12 +546,45 @@ export const useE2eeStore = create<E2eeState>((set, get) => {
     peerId: string | undefined,
   ): Promise<T> => {
     if (!lastMessage?.encrypted) return lastMessage;
-    const { text } = await tryDecrypt(
-      lastMessage.encrypted,
-      getLastSenderId(lastMessage),
-      peerId,
-    );
-    return { ...lastMessage, content: text ?? ENCRYPTED_PREVIEW };
+    const senderId = getLastSenderId(lastMessage);
+    return {
+      ...lastMessage,
+      content: await openPreview(lastMessage.encrypted, senderId, peerId),
+    };
+  };
+
+  // ═══ Mã hóa ════════════════════════════════════════════════════════════════
+
+  // Khóa để mã hóa tin gửi cho 1 người. Trả về null nếu tin được gửi KHÔNG mã hóa (mình hoặc
+  // người nhận chưa bật mã hóa). Đáng lẽ phải mã hóa mà máy này chưa làm được thì ném lỗi
+  const getSendingKeys = async (peerId: string, askServer = false) => {
+    const { status, myKeys, peerKeys } = get();
+
+    if (status === "ready" && myKeys) {
+      const peer = await get().ensurePeerKeys(peerId, askServer);
+      return peer ? { myKeys, peerPublicKey: peer.publicKey } : null;
+    }
+    if (status === "loading") {
+      throw new E2eeSendError(
+        "Đang kiểm tra khóa mã hóa, bạn thử gửi lại sau vài giây nhé.",
+      );
+    }
+    if (status === "locked") {
+      set({ dialog: "unlock" });
+      throw new E2eeSendError(
+        "Hãy nhập mã PIN để gửi tin nhắn được mã hóa đầu cuối.",
+      );
+    }
+
+    // off / unsupported → gửi không mã hóa. Trừ khi máy này từng mã hóa với người này:
+    // không được lặng lẽ thôi mã hóa chỉ vì server nói mình "chưa bật mã hóa"
+    if (peerKeys[peerId]) {
+      if (status === "off") set({ dialog: "setup" });
+      throw new E2eeSendError(
+        "Đoạn chat này đang được mã hóa đầu cuối nhưng máy này chưa mã hóa được, nên tin chưa được gửi.",
+      );
+    }
+    return null;
   };
 
   return {
@@ -648,36 +727,20 @@ export const useE2eeStore = create<E2eeState>((set, get) => {
       }
     },
 
-    // ── Mã hóa chữ trước khi gửi tin 1-1 ───────────────────────────────────
-    // Trả về bản mã, hoặc null nếu gửi chữ thường (mình / người nhận chưa bật mã hóa)
-    encryptForPeer: async (peerId, text) => {
-      const { status, myKeys, peerKeys } = get();
+    // ── Mã hóa trước khi gửi tin 1-1 ───────────────────────────────────────
+    // Trả về bản mã, hoặc null nếu gửi không mã hóa (mình / người nhận chưa bật mã hóa).
+    // v: text là chữ người dùng gõ, hay là thông tin của 1 file (lib/e2eeFile.ts)
+    encryptForPeer: async (peerId, text, v = E2EE_TEXT) => {
+      const keys = await getSendingKeys(peerId);
+      return keys && encryptText(text, keys.myKeys, keys.peerPublicKey, v);
+    },
 
-      if (status === "ready" && myKeys) {
-        const peer = await get().ensurePeerKeys(peerId);
-        return peer ? encryptText(text, myKeys, peer.publicKey) : null;
-      }
-      if (status === "loading") {
-        throw new E2eeSendError(
-          "Đang kiểm tra khóa mã hóa, bạn thử gửi lại sau vài giây nhé.",
-        );
-      }
-      if (status === "locked") {
-        set({ dialog: "unlock" });
-        throw new E2eeSendError(
-          "Hãy nhập mã PIN để gửi tin nhắn được mã hóa đầu cuối.",
-        );
-      }
-
-      // off / unsupported → gửi chữ thường. Trừ khi máy này từng mã hóa với người này:
-      // không được lặng lẽ quay về chữ thường chỉ vì server nói mình "chưa bật mã hóa"
-      if (peerKeys[peerId]) {
-        if (status === "off") set({ dialog: "setup" });
-        throw new E2eeSendError(
-          "Đoạn chat này đang được mã hóa đầu cuối nhưng máy này chưa mã hóa được, nên tin chưa được gửi.",
-        );
-      }
-      return null;
+    // File gửi cho người này có phải mã hóa không? Hỏi TRƯỚC khi upload, vì file đã lên
+    // Cloudinary ở dạng đọc được thì không rút lại được nữa. Vì vậy nếu máy này đang nghĩ
+    // "họ chưa bật mã hóa" thì hỏi lại server cho chắc, có thể họ vừa bật
+    mustEncryptFor: async (peerId) => {
+      const askServer = !get().peerKeys[peerId];
+      return (await getSendingKeys(peerId, askServer)) !== null;
     },
 
     // Server từ chối tin vì khóa trên máy này đã cũ → cập nhật khóa.
@@ -739,6 +802,7 @@ export const useE2eeStore = create<E2eeState>((set, get) => {
       clearTimeout(refreshTimer);
       clearChatKeyCache();
       clearLocalSearch();
+      clearOpenFiles();
       askingPeers.clear();
       rejectedKeys.clear();
       set(EMPTY_STATE);

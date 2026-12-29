@@ -1,22 +1,26 @@
 import { useEffect, useState } from "react";
-import { Play } from "lucide-react";
+import { Lock, Play } from "lucide-react";
 import { Button } from "../ui/button";
 import MediaLightbox from "../chat/MediaLightbox";
+import MediaThumb from "../chat/MediaThumb";
 import FileMessageContent from "../chat/FileMessageContent";
+import { getImage } from "@/lib/attachment";
+import { DECRYPT_PLACEHOLDERS } from "@/lib/e2ee";
 import { useChatStore } from "@/stores/useChatStore";
-import type { SharedAttachmentItem, SharedAttachmentKind } from "@/types/chat";
+import type {
+  Attachment,
+  SharedAttachmentItem,
+  SharedAttachmentKind,
+} from "@/types/chat";
 
 interface SharedAttachmentListProps {
   conversationId: string;
   kind: SharedAttachmentKind; // "media" = ảnh + video, "file" = tài liệu
 }
 
-// Ảnh/video đang xem phóng to
-interface Preview {
-  src: string;
-  type: "image" | "video";
-  poster?: string | null;
-}
+// Ảnh hoặc video của 1 tin
+const getMedia = (item: SharedAttachmentItem) =>
+  item.attachment?.type === "video" ? item.attachment : getImage(item);
 
 // Danh sách file đã gửi trong đoạn chat, mới nhất trước, có nút "Xem thêm" để tải trang sau
 const SharedAttachmentList = ({
@@ -29,7 +33,7 @@ const SharedAttachmentList = ({
   const [nextCursor, setNextCursor] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(false);
-  const [preview, setPreview] = useState<Preview | null>(null);
+  const [preview, setPreview] = useState<Attachment | null>(null); // đang xem phóng to
 
   // mở tab lần đầu → tải trang đầu tiên
   // (setState nằm trong .then để React không phải render dây chuyền)
@@ -83,34 +87,34 @@ const SharedAttachmentList = ({
       {kind === "media" && items.length > 0 && (
         <div className="grid grid-cols-3 gap-1">
           {items.map((item) => {
-            const isVideo = item.attachment?.type === "video";
-            const thumb = isVideo ? item.attachment?.thumbnailUrl : item.imgUrl;
+            const media = getMedia(item);
+            const isVideo = media?.type === "video";
+
+            // đã mã hóa đầu cuối mà máy này chưa mở được (vd chưa nhập mã PIN)
+            if (item.decryptError || !media) {
+              return (
+                <div
+                  key={item._id}
+                  className="flex aspect-square items-center justify-center rounded-md bg-muted text-muted-foreground"
+                  title={DECRYPT_PLACEHOLDERS[item.decryptError ?? "broken"]}
+                >
+                  <Lock className="size-5" />
+                </div>
+              );
+            }
 
             return (
               <button
                 key={item._id}
                 type="button"
                 className="relative aspect-square overflow-hidden rounded-md bg-muted hover:opacity-90"
-                onClick={() =>
-                  setPreview(
-                    isVideo
-                      ? {
-                          src: item.attachment!.url,
-                          type: "video",
-                          poster: item.attachment?.thumbnailUrl,
-                        }
-                      : { src: item.imgUrl!, type: "image" },
-                  )
-                }
+                onClick={() => setPreview(media)}
               >
-                {thumb && (
-                  <img
-                    src={thumb}
-                    alt=""
-                    loading="lazy"
-                    className="size-full object-cover"
-                  />
-                )}
+                <MediaThumb
+                  attachment={media}
+                  role={isVideo ? "thumbnail" : "file"}
+                  className="size-full"
+                />
                 {isVideo && (
                   <span className="absolute inset-0 flex items-center justify-center">
                     <span className="rounded-full bg-black/50 p-1.5 text-white">
@@ -133,7 +137,13 @@ const SharedAttachmentList = ({
                 key={item._id}
                 className="rounded-lg bg-muted/50 p-3 hover:bg-muted"
               >
-                <FileMessageContent attachment={item.attachment} />
+                {item.decryptError ? (
+                  <p className="text-sm text-muted-foreground italic">
+                    {DECRYPT_PLACEHOLDERS[item.decryptError]}
+                  </p>
+                ) : (
+                  <FileMessageContent attachment={item.attachment} />
+                )}
                 <p className="mt-1 text-xs text-muted-foreground">
                   {new Date(item.createdAt).toLocaleDateString("vi-VN")}
                 </p>
@@ -171,12 +181,7 @@ const SharedAttachmentList = ({
       )}
 
       {preview && (
-        <MediaLightbox
-          src={preview.src}
-          type={preview.type}
-          poster={preview.poster}
-          onClose={() => setPreview(null)}
-        />
+        <MediaLightbox attachment={preview} onClose={() => setPreview(null)} />
       )}
     </div>
   );

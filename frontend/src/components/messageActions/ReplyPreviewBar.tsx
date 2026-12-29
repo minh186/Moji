@@ -1,8 +1,10 @@
 import { X } from "lucide-react";
 import { getMessageSummary } from "@/lib/message";
+import { getImage } from "@/lib/attachment";
 import { findSender, getParticipantName } from "@/lib/conversation";
 import type { Conversation, Message, Participant } from "@/types/chat";
 import { Button } from "../ui/button";
+import MediaThumb from "../chat/MediaThumb";
 
 interface ReplyPreviewBarProps {
   message: Message; // tin đang được trả lời
@@ -21,14 +23,15 @@ const ReplyPreviewBar = ({
   const name = message.isOwn
     ? "chính mình"
     : getParticipantName(findSender(convo, message.senderId, aiBot));
+  const image = getImage(message);
 
   return (
     <div className="flex items-center gap-3 border-l-4 border-primary/60 pl-3">
-      {message.imgUrl && (
-        <img
-          src={message.imgUrl}
+      {image && (
+        <MediaThumb
+          attachment={image}
           alt="Ảnh đang trả lời"
-          className="size-10 shrink-0 rounded-md object-cover"
+          className="size-10 shrink-0 rounded-md"
         />
       )}
       <div className="min-w-0 flex-1">

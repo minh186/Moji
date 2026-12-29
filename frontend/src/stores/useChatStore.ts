@@ -1,5 +1,5 @@
 import { chatService } from "@/services/chatService";
-import type { Conversation, Message } from "@/types/chat";
+import type { Attachment, Conversation, Message } from "@/types/chat";
 import type { ChatState } from "@/types/store";
 import { create } from "zustand";
 import { persist } from "zustand/middleware";
@@ -7,7 +7,9 @@ import { useAuthStore } from "./useAuthStore";
 import { useSocketStore } from "./useSocketStore";
 import { useAiStore } from "./useAiStore";
 import { useE2eeStore } from "./useE2eeStore";
-import { ENCRYPTED_PREVIEW } from "@/lib/e2ee";
+import { E2EE_FILE, E2eeSendError, ENCRYPTED_PREVIEW } from "@/lib/e2ee";
+import { getFileAddress, packFileSecret } from "@/lib/e2eeFile";
+import { forgetFile } from "@/lib/encryptedFiles";
 import {
   clearLocalSearch,
   removeFromLocalSearch,
@@ -33,6 +35,40 @@ const markOwn = (messages: Message[]) => {
 const e2ee = () => useE2eeStore.getState();
 const prepareMessages = async (messages: Message[]) =>
   markOwn(await e2ee().decryptMessages(messages));
+
+// Mã hóa nội dung 1 tin 1-1 ngay trước khi gửi. Trả về bản mã (null = gửi không mã hóa vì mình
+// hoặc người nhận chưa bật mã hóa) và phần file đính kèm được phép cho server thấy
+const encryptOutgoing = async (
+  recipientId: string,
+  text: string,
+  imgUrl?: string,
+  attachment?: Attachment,
+) => {
+  // File đã mã hóa (lib/encryptedFiles.ts): khóa mở file, tên file... là bí mật nên đem đi
+  // mã hóa như tin chữ, server chỉ nhận link của bản mã.
+  // (chat 1-1 gửi mỗi file là 1 tin riêng, không kèm chữ, nên ở đây không có text)
+  if (attachment?.key) {
+    const encrypted = await e2ee().encryptForPeer(
+      recipientId,
+      packFileSecret(attachment),
+      E2EE_FILE,
+    );
+    if (!encrypted) throw new E2eeSendError("Chưa mã hóa được, hãy gửi lại.");
+    return { encrypted, attachment: getFileAddress(attachment) };
+  }
+
+  // Ảnh, file không mã hóa: đúng lúc đang upload thì cả 2 người vừa bật mã hóa → không gửi nữa
+  if (imgUrl || attachment) {
+    if (await e2ee().mustEncryptFor(recipientId)) {
+      throw new E2eeSendError(
+        "Đoạn chat vừa bật mã hóa đầu cuối. Hãy bấm gửi lại để file được mã hóa.",
+      );
+    }
+    return { encrypted: null, attachment };
+  }
+
+  return { encrypted: await e2ee().encryptForPeer(recipientId, text) };
+};
 
 // Lần giải mã lại gần nhất (refreshDecryption). Khóa đổi 2 lần liền nhau thì chỉ lấy
 // kết quả của lần sau, lần trước xong muộn hơn cũng không đè lên
@@ -95,6 +131,7 @@ const hideRecalledQuote = (message: Message, recalledId: string): Message =>
           ...message.replyTo,
           content: null,
           imgUrl: null,
+          attachment: null,
           isRecalled: true,
         },
       }
@@ -250,20 +287,22 @@ export const useChatStore = create<ChatState>()(
           const convoId = conversationId ?? get().activeConversationId;
           const text = content?.trim() ?? "";
 
-          // Mã hóa đầu cuối: có chữ thì mã hóa trên máy trước khi gửi.
-          // encrypted = null: mình hoặc người nhận chưa bật mã hóa → gửi chữ thường như cũ
+          // Mã hóa đầu cuối: mã hóa trên máy trước khi gửi (encryptOutgoing)
           const send = async () => {
-            const encrypted = text
-              ? await e2ee().encryptForPeer(recipientId, text)
-              : null;
+            const outgoing = await encryptOutgoing(
+              recipientId,
+              text,
+              imgUrl,
+              attachment,
+            );
             await chatService.sendDirectMessage(
               recipientId,
-              encrypted ? "" : content, // đã mã hóa thì KHÔNG gửi kèm chữ thường
+              outgoing.encrypted ? "" : content, // đã mã hóa thì KHÔNG gửi kèm chữ thường
               imgUrl,
               convoId || undefined,
-              attachment,
+              outgoing.attachment,
               replyToId,
-              encrypted,
+              outgoing.encrypted,
             );
           };
 
@@ -460,11 +499,14 @@ export const useChatStore = create<ChatState>()(
       },
       fetchSharedAttachments: async (conversationId, kind, cursor) => {
         try {
-          return await chatService.fetchSharedAttachments(
+          const page = await chatService.fetchSharedAttachments(
             conversationId,
             kind,
             cursor,
           );
+          // file đã mã hóa: giải mã như tin nhắn thường để có tên file, khóa mở file
+          const items = await e2ee().decryptMessages(page.items as Message[]);
+          return { ...page, items };
         } catch (error) {
           console.error("Lỗi xảy ra khi lấy file đã gửi", error);
           throw error;
@@ -784,8 +826,15 @@ export const useChatStore = create<ChatState>()(
         const updated = { ...message, isOwn: message.senderId === user?._id };
         const convoId = message.conversationId;
 
-        // tin bị thu hồi → không còn tìm thấy trong tìm kiếm trên máy nữa
-        if (message.isRecalled) removeFromLocalSearch(message._id);
+        // tin bị thu hồi → không còn tìm thấy trong tìm kiếm trên máy nữa,
+        // ảnh / ghi âm đã giải mã của tin đó cũng bỏ khỏi bộ nhớ
+        if (message.isRecalled) {
+          removeFromLocalSearch(message._id);
+          const old = get().messages[convoId]?.items.find(
+            (m) => m._id === message._id,
+          );
+          forgetFile(old?.attachment);
+        }
 
         set((state) => {
           // 1. khung chat (nếu đã tải đoạn chat này)

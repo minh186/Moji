@@ -1,4 +1,4 @@
-import type { Message, Reaction } from "@/types/chat";
+import type { AttachmentType, Message, Reaction } from "@/types/chat";
 import type { MyKeys, PeerKeys } from "@/types/e2ee";
 
 // ─── Các hàm nhỏ dùng chung cho cảm xúc, trả lời, thu hồi, ghim ─────────────
@@ -9,12 +9,21 @@ export const QUICK_REACTIONS = ["👍", "❤️", "😆", "😮", "😢", "😡"
 // Tin đã thu hồi: các nơi hiện nội dung tóm tắt (thanh ghim, trích dẫn) đều ghi thế này
 export const RECALLED_TEXT = "Tin nhắn đã bị thu hồi";
 
+// Dòng xem trước ở sidebar và trong trích dẫn khi tin gốc là file. File không mã hóa thì server
+// ghi sẵn (ATTACHMENT_PREVIEWS ở backend), file đã mã hóa thì server không biết nên máy mình tự ghi
+export const FILE_PREVIEWS: Record<AttachmentType, string> = {
+  image: "📷 Đã gửi một ảnh",
+  video: "🎬 Đã gửi một video",
+  audio: "🎤 Tin nhắn thoại",
+  file: "📎 Đã gửi một file",
+};
+
 // Nội dung ngắn gọn của 1 tin nhắn, dùng cho: thanh "Đang trả lời", thanh tin ghim
 // (giống dòng xem trước ở sidebar: có chữ thì lấy chữ, không thì ghi loại tin)
 export const getMessageSummary = (message: Message) => {
   if (message.isRecalled) return RECALLED_TEXT;
   if (message.content) return message.content;
-  if (message.imgUrl) return "📷 Ảnh";
+  if (message.imgUrl || message.attachment?.type === "image") return "📷 Ảnh";
   if (message.attachment?.type === "video") return "🎬 Video";
   if (message.attachment?.type === "audio") return "🎤 Tin nhắn thoại";
   if (message.attachment) return `📎 ${message.attachment.name ?? "File"}`;
@@ -30,8 +39,8 @@ export const canInteract = (message: Message) =>
 // ─── Ghi chú về mã hóa đầu cuối trong khung chat 1-1 ─────────────────────────
 // Server quyết định đưa cho mình tin nào và theo thứ tự nào. Nên 2 chuyện dưới đây phải ghi
 // ngay trong khung chat, đừng để người đọc tưởng tin nào cũng được bảo vệ như nhau:
-// - unencryptedIds: đoạn chat đã mã hóa rồi mà tin chữ này lại không. Server thật không
-//   nhận tin như vậy nữa, nên có thể nó bị chèn vào
+// - unencryptedIds: đoạn chat đã mã hóa rồi mà tin này (chữ, ảnh, file) lại không. Server thật
+//   không nhận tin như vậy nữa, nên có thể nó bị chèn vào
 // - keyChangedIds: từ tin này trở đi bạn chat dùng khóa khác (Messenger cũng báo chuyện này).
 //   Mã bảo mật chỉ xác nhận khóa ĐANG dùng, không nói gì về các tin nằm phía trên dòng báo đó
 // - keyChangedAtEnd: khóa đã đổi, nhưng chưa có tin nào dùng khóa mới
@@ -54,7 +63,8 @@ export const getE2eeNotes = (
     if (!m.encrypted) {
       const shouldBeEncrypted =
         hasEncrypted || new Date(m.createdAt).getTime() > encryptedSince;
-      if (shouldBeEncrypted && m.content && !m.isSystem) {
+      const hasContent = m.content || m.imgUrl || m.attachment;
+      if (shouldBeEncrypted && hasContent && !m.isSystem) {
         unencryptedIds.add(m._id);
       }
       continue;

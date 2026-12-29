@@ -33,7 +33,7 @@ const TEXTS: Record<Mode, DialogTexts> = {
   setup: {
     title: "Bật mã hóa đầu cuối",
     description:
-      "Tin nhắn chữ trong chat 1-1 sẽ được khóa ngay trên máy bạn, chỉ bạn và người nhận đọc được. Hãy tạo mã PIN 6 số khó đoán để xem lại tin nhắn khi đăng nhập ở máy khác. Moji không lưu mã này nên không lấy lại giúp bạn được.",
+      "Tin nhắn, ảnh, video, file và ghi âm trong chat 1-1 sẽ được khóa ngay trên máy bạn, chỉ bạn và người nhận mở được. Hãy tạo mã PIN 6 số khó đoán để xem lại tin nhắn khi đăng nhập ở máy khác. Moji không lưu mã này nên không lấy lại giúp bạn được.",
     submit: "Bật mã hóa",
   },
   unlock: {

@@ -13,11 +13,13 @@ import ReplyPreviewBar from "../messageActions/ReplyPreviewBar";
 import { useChatStore } from "@/stores/useChatStore";
 import { useSocketStore } from "@/stores/useSocketStore";
 import { useAiStore } from "@/stores/useAiStore";
+import { useE2eeStore } from "@/stores/useE2eeStore";
 import { useAiReplying } from "@/hooks/useAiReplying";
 import { chatService } from "@/services/chatService";
 import { useVoiceRecorder } from "@/hooks/useVoiceRecorder";
 import { findMentionDraft, insertAiMention } from "@/lib/aiMention";
-import { findAiBot } from "@/lib/conversation";
+import { findAiBot, getOtherParticipant } from "@/lib/conversation";
+import { uploadEncryptedFile } from "@/lib/encryptedFiles";
 import {
   FILE_INPUT_ACCEPT,
   FILE_RULES,
@@ -53,6 +55,7 @@ interface UploadResult {
 }
 
 // Mỗi loại file có 1 hàm upload riêng. Thêm loại mới chỉ cần thêm 1 dòng ở đây
+// (đoạn chat đã mã hóa đầu cuối thì loại nào cũng dùng chung uploadEncryptedFile)
 const UPLOADERS: Record<
   PickedFileKind,
   (file: File, onProgress: (percent: number) => void) => Promise<UploadResult>
@@ -90,6 +93,7 @@ const MessageInput = ({ selectedConvo }: { selectedConvo: Conversation }) => {
   } = useChatStore();
   const { startTyping, stopTyping } = useSocketStore();
   const { sendAiMessage } = useAiStore();
+  const mustEncryptFor = useE2eeStore((s) => s.mustEncryptFor);
 
   // Chat với Moji AI: gửi chữ, 1 ảnh (đi chung với câu hỏi) hoặc 1 tin nhắn thoại,
   // và AI đang trả lời thì chờ trả lời xong mới hỏi tiếp
@@ -210,6 +214,14 @@ const MessageInput = ({ selectedConvo }: { selectedConvo: Conversation }) => {
     setPickedFiles((prev) => prev.filter((f) => f.id !== item.id));
   };
 
+  // ── Đoạn chat này có mã hóa đầu cuối không? (chỉ chat 1-1 mới có) ──────────
+  // Có thì ảnh, file phải mã hóa ngay trên máy rồi mới được upload
+  const mustEncryptFile = async () => {
+    if (selectedConvo.type !== "direct") return false;
+    const peer = getOtherParticipant(selectedConvo, user._id);
+    return !!peer && (await mustEncryptFor(peer._id));
+  };
+
   // ── Gửi tin nhắn vào cuộc trò chuyện của ô nhập này (1-1 hoặc nhóm) ───────
   // replyToId: tin nhắn đang trả lời (chỉ gắn vào 1 tin nhắn của lượt gửi)
   const sendToConversation = async (
@@ -267,10 +279,16 @@ const MessageInput = ({ selectedConvo }: { selectedConvo: Conversation }) => {
         setUploadProgress(0);
 
         try {
-          const { imgUrl, attachment } = await UPLOADERS[item.kind](
-            item.file,
-            setUploadProgress,
-          );
+          const { file, kind } = item;
+          const { imgUrl, attachment }: UploadResult = (await mustEncryptFile())
+            ? {
+                attachment: await uploadEncryptedFile(
+                  file,
+                  kind,
+                  setUploadProgress,
+                ),
+              }
+            : await UPLOADERS[kind](file, setUploadProgress);
           await sendToConversation(
             caption,
             imgUrl,
@@ -382,10 +400,12 @@ const MessageInput = ({ selectedConvo }: { selectedConvo: Conversation }) => {
 
     try {
       setUploading(true);
-      const attachment = await chatService.uploadMessageAudio(
-        recording.file,
-        recording.duration,
-      );
+      const attachment = (await mustEncryptFile())
+        ? await uploadEncryptedFile(recording.file, "audio")
+        : await chatService.uploadMessageAudio(
+            recording.file,
+            recording.duration,
+          );
       await sendToConversation("", undefined, attachment, replyingTo?._id);
       cancelRecording(); // gửi xong thì bỏ bản ghi, quay lại ô nhập chữ
     } catch (error) {

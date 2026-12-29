@@ -1,4 +1,6 @@
 import axios from "axios";
+import { E2eeSendError } from "./e2ee";
+import type { Attachment, Message } from "@/types/chat";
 
 // ─── Quy định file đính kèm (nút 📎 và ghi âm) ───────────────────────────────
 // Muốn hỗ trợ thêm loại file: sửa ở đây VÀ ở backend (uploadMiddleware.js)
@@ -105,10 +107,14 @@ export const validatePickedFile = (file: File): FileCheckResult => {
 
 // Câu báo lỗi khi upload thất bại: ưu tiên lý do backend trả về (vd: file quá lớn)
 export const getUploadErrorMessage = (error: unknown, label: string) => {
+  // đoạn chat đã mã hóa đầu cuối mà máy này chưa mã hóa được (vd chưa nhập mã PIN)
+  if (error instanceof E2eeSendError) return error.message;
+
+  // 400: file không hợp lệ, 409: khóa mã hóa của 1 trong 2 người vừa đổi
   if (
     axios.isAxiosError(error) &&
-    error.response?.status === 400 &&
-    error.response.data?.message
+    [400, 409].includes(error.response?.status ?? 0) &&
+    error.response?.data?.message
   ) {
     return error.response.data.message as string;
   }
@@ -121,6 +127,50 @@ export const formatFileSize = (bytes = 0) => {
   if (bytes < 1024) return `${bytes} B`;
   if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
   return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+};
+
+// ─── Hiện ảnh, video ─────────────────────────────────────────────────────────
+
+// Ảnh của 1 tin nhắn (hoặc của tin được trích dẫn), null nếu tin không có ảnh:
+// - ảnh không mã hóa: link nằm ở imgUrl
+// - ảnh đã mã hóa đầu cuối: là file đính kèm loại "image" (có key = máy này mở được)
+export const getImage = ({
+  imgUrl,
+  attachment,
+}: Pick<Message, "imgUrl" | "attachment">): Attachment | null => {
+  if (imgUrl) return { type: "image", url: imgUrl };
+  return attachment?.type === "image" && attachment.key ? attachment : null;
+};
+
+// Kích thước khung của ảnh, video đã mã hóa trong bubble (không quá 280×320, giữ đúng tỉ lệ).
+// Phải giải mã xong mới có ảnh, nên chừa sẵn chỗ để khung chat không bị giật
+export const getMediaBox = ({ width, height }: Attachment) => {
+  if (!width || !height) return { width: 240, aspectRatio: "4 / 3" };
+  const scale = Math.min(1, 280 / width, 320 / height);
+  return {
+    width: Math.round(width * scale),
+    aspectRatio: `${width} / ${height}`,
+  };
+};
+
+// Tên để lưu file đã mã hóa vào máy, null nếu là loại file Moji không cho gửi (vd "phim.exe").
+// Server không đọc được tên file nên không chặn giúp nữa → máy người nhận tự xem lại đuôi file
+export const getSafeFileName = (
+  kind: "video" | "file",
+  name?: string | null,
+) =>
+  name && FILE_RULES[kind].extensions.includes(getFileExtension(name))
+    ? name
+    : null;
+
+// Lưu 1 file (đang nằm trong bộ nhớ của trang) vào máy người dùng
+export const saveFile = (file: Blob, name: string) => {
+  const link = document.createElement("a");
+  link.href = URL.createObjectURL(file);
+  link.download = name; // có "download" thì trình duyệt tải về, không mở ra
+  link.click();
+  // chờ trình duyệt chép xong rồi mới bỏ link tạm
+  setTimeout(() => URL.revokeObjectURL(link.href), 60_000);
 };
 
 // ─── Ghi âm ──────────────────────────────────────────────────────────────────

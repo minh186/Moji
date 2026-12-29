@@ -147,6 +147,18 @@ export const uploadAudio = multer({
   }),
 });
 
+// ─── File đã mã hóa đầu cuối (chat 1-1): ảnh, video, tài liệu, ghi âm ─────────
+// Máy người dùng đã mã hóa xong mới gửi lên. Server chỉ thấy các byte vô nghĩa, không biết
+// bên trong là gì, nên ở đây không lọc được loại file như các hàm trên (frontend tự kiểm tra).
+// Gói Cloudinary miễn phí chỉ nhận file raw tối đa 10MB, nên frontend cắt file lớn thành các
+// phần 8MB, mỗi phần upload 1 lần (FILE_PART_SIZE ở frontend/src/lib/e2eeFile.ts)
+export const uploadEncrypted = multer({
+  storage: multer.memoryStorage(),
+  limits: {
+    fileSize: 1024 * 1024 * 8 + 1024, // 8MB, dư 1KB cho IV và mã kiểm tra của AES-GCM
+  },
+});
+
 // Bọc middleware của multer để trả lỗi 400 dạng JSON dễ hiểu cho frontend
 // (nếu không bọc, lỗi như "file quá lớn" sẽ thành lỗi 500 trang HTML của Express)
 export const handleUpload = (multerMiddleware) => (req, res, next) => {
@@ -195,6 +207,25 @@ export const uploadMessageFileFromBuffer = (buffer, originalName) => {
         folder: "moji_chat/files",
         resource_type: "raw",
         public_id: publicId,
+      },
+      (error, result) => {
+        if (error) reject(error);
+        else resolve(result);
+      },
+    );
+    uploadStream.end(buffer);
+  });
+};
+
+// Upload 1 phần của file đã mã hóa đầu cuối. Tên trên Cloudinary là chuỗi ngẫu nhiên:
+// tên thật của file cũng là bí mật, nằm trong tin nhắn đã mã hóa
+export const uploadEncryptedFromBuffer = (buffer) => {
+  return new Promise((resolve, reject) => {
+    const uploadStream = cloudinary.uploader.upload_stream(
+      {
+        folder: "moji_chat/encrypted",
+        resource_type: "raw",
+        public_id: randomBytes(16).toString("hex"),
       },
       (error, result) => {
         if (error) reject(error);

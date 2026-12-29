@@ -1,7 +1,8 @@
 import { useRef, useState, type MouseEvent } from "react";
-import { Pause, Play } from "lucide-react";
+import { Loader2, Pause, Play, RotateCw } from "lucide-react";
 import { toast } from "sonner";
 import { formatCallDuration } from "@/hooks/useCallDuration";
+import { useMediaUrl } from "@/hooks/useMediaUrl";
 import type { Attachment } from "@/types/chat";
 
 // Tin nhắn thoại đang phát (dùng chung cho mọi bubble):
@@ -10,6 +11,8 @@ let playingAudio: HTMLAudioElement | null = null;
 
 // Nội dung bubble của tin nhắn thoại: [▶] [thanh tiến độ] [thời gian]
 const VoiceMessageContent = ({ attachment }: { attachment: Attachment }) => {
+  // ghi âm đã mã hóa: phải tải về giải mã xong mới có url để phát
+  const { ref, url, failed, retry } = useMediaUrl<HTMLDivElement>(attachment);
   const audioRef = useRef<HTMLAudioElement>(null);
   const [isPlaying, setIsPlaying] = useState(false);
   const [currentTime, setCurrentTime] = useState(0);
@@ -50,10 +53,13 @@ const VoiceMessageContent = ({ attachment }: { attachment: Attachment }) => {
 
   return (
     // hàng tin nhắn hẹp hơn 22rem (352px) thì thanh ghi âm ngắn lại một chút (container query)
-    <div className="flex items-center gap-3 min-w-36 @[22rem]:min-w-48">
+    <div
+      ref={ref}
+      className="flex items-center gap-3 min-w-36 @[22rem]:min-w-48"
+    >
       <audio
         ref={audioRef}
-        src={attachment.url}
+        src={url ?? undefined}
         preload="metadata"
         onPlay={() => setIsPlaying(true)}
         onPause={() => setIsPlaying(false)}
@@ -73,11 +79,16 @@ const VoiceMessageContent = ({ attachment }: { attachment: Attachment }) => {
 
       <button
         type="button"
-        onClick={togglePlay}
+        onClick={failed ? retry : togglePlay}
+        disabled={!url && !failed} // đang giải mã
         className="flex size-9 shrink-0 items-center justify-center rounded-full bg-background/30 hover:bg-background/50 transition-colors"
-        title={isPlaying ? "Tạm dừng" : "Nghe"}
+        title={failed ? "Tải lại" : isPlaying ? "Tạm dừng" : "Nghe"}
       >
-        {isPlaying ? (
+        {failed ? (
+          <RotateCw className="size-4" />
+        ) : !url ? (
+          <Loader2 className="size-4 animate-spin" />
+        ) : isPlaying ? (
           <Pause className="size-4" />
         ) : (
           <Play className="size-4 ml-0.5" />

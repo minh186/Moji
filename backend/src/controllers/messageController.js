@@ -8,6 +8,7 @@ import {
   isValidEmoji,
   MessageActionError,
   normalizeAttachment,
+  normalizeEncryptedAttachment,
   RECALLED_PREVIEW,
   updateConversationAfterCreateMessage,
 } from "../utils/messageHelper.js";
@@ -17,11 +18,12 @@ import {
 } from "../utils/conversationHelper.js";
 import { io } from "../socket/index.js";
 import User from "../models/User.js";
-import { normalizeEncrypted } from "../utils/e2eeHelper.js";
+import { E2EE_FILE, normalizeEncrypted } from "../utils/e2eeHelper.js";
 import { mentionsAi } from "../utils/aiHelper.js";
 import { replyToGroupMention } from "./aiController.js";
 import {
   getMediaUrl,
+  uploadEncryptedFromBuffer,
   uploadMessageFileFromBuffer,
   uploadMessageImageFromBuffer,
   uploadMessageMediaFromBuffer,
@@ -144,6 +146,27 @@ export const uploadMessageAudio = async (req, res) => {
   }
 };
 
+// ─── Upload 1 phần của file đã mã hóa đầu cuối (chat 1-1) ─────────────────────
+// POST /api/messages/upload-encrypted
+// Máy người gửi đã mã hóa ảnh / video / tài liệu / ghi âm rồi mới gửi lên. Server chỉ cất hộ
+// lên Cloudinary và trả link, không biết bên trong là gì
+export const uploadEncryptedFile = async (req, res) => {
+  try {
+    const file = req.file;
+
+    if (!file) {
+      return res.status(400).json({ message: "Không tìm thấy file" });
+    }
+
+    const result = await uploadEncryptedFromBuffer(file.buffer);
+
+    return res.status(200).json({ url: result.secure_url });
+  } catch (error) {
+    console.error("Lỗi khi upload file đã mã hóa", error);
+    return res.status(500).json({ message: "Lỗi upload file" });
+  }
+};
+
 // ─── Kiểm tra nội dung tin nhắn (dùng chung cho tin 1-1 và tin nhóm) ─────────
 // Trả về câu báo lỗi nếu không hợp lệ, null nếu hợp lệ
 const validateMessageBody = (content, imgUrl, attachment, encrypted) => {
@@ -151,13 +174,21 @@ const validateMessageBody = (content, imgUrl, attachment, encrypted) => {
     return "Nội dung tin nhắn không hợp lệ";
   }
 
-  // Tin đã mã hóa đầu cuối: chữ thật nằm trong "encrypted", không được gửi kèm chữ thường
-  // (nếu không, chữ thường sẽ nằm trong database mà người dùng tưởng đã được mã hóa)
+  // Tin đã mã hóa đầu cuối: nội dung thật nằm trong "encrypted", không được gửi kèm chữ, ảnh
+  // chưa mã hóa (nếu không, chúng nằm trong database mà người dùng tưởng đã được mã hóa)
   if (encrypted != null) {
-    if (!normalizeEncrypted(encrypted)) {
-      return "Tin nhắn mã hóa không hợp lệ hoặc quá dài";
+    const cleanEncrypted = normalizeEncrypted(encrypted);
+    if (!cleanEncrypted) return "Tin nhắn mã hóa không hợp lệ hoặc quá dài";
+    if (content?.trim() || imgUrl) {
+      return "Tin nhắn mã hóa không được kèm chữ hoặc ảnh chưa mã hóa";
     }
-    if (content?.trim()) return "Tin nhắn mã hóa không được kèm chữ thường";
+
+    // tin có file thì phải kèm link bản mã của file, tin chữ thì không được kèm file nào
+    const isValidAttachment =
+      cleanEncrypted.v === E2EE_FILE
+        ? normalizeEncryptedAttachment(attachment)
+        : !attachment;
+    return isValidAttachment ? null : "File đính kèm không hợp lệ";
   }
 
   if (imgUrl && !isOwnImageUrl(imgUrl)) {
@@ -170,8 +201,8 @@ const validateMessageBody = (content, imgUrl, attachment, encrypted) => {
     return "File đính kèm không hợp lệ";
   }
 
-  // Phải có ít nhất 1 trong 4: text, chữ đã mã hóa, ảnh hoặc file đính kèm
-  if (!content?.trim() && !encrypted && !imgUrl && !cleanAttachment) {
+  // Phải có ít nhất 1 trong 3: text, ảnh hoặc file đính kèm
+  if (!content?.trim() && !imgUrl && !cleanAttachment) {
     return "Tin nhắn phải có nội dung, ảnh hoặc file đính kèm";
   }
 
@@ -183,10 +214,10 @@ const validateMessageBody = (content, imgUrl, attachment, encrypted) => {
 // 1. Tin mã hóa phải dùng ĐÚNG khóa hiện tại của 2 người. Nếu 1 người vừa tạo khóa mới
 //    (vd quên PIN) mà máy kia vẫn dùng khóa cũ, người nhận sẽ không giải mã được
 //    → báo lỗi 409 để máy người gửi lấy khóa mới rồi mã hóa lại
-// 2. Cả 2 người đều đã bật mã hóa thì KHÔNG nhận chữ thường nữa (vd 1 tab cũ chưa
-//    tải lại trang sau khi cập nhật app), để tin không bị lưu dạng đọc được
+// 2. Cả 2 người đều đã bật mã hóa thì KHÔNG nhận chữ, ảnh, file chưa mã hóa nữa (vd 1 tab cũ
+//    chưa tải lại trang sau khi cập nhật app), để tin không bị lưu dạng đọc được
 // Trả về { status, message, code } nếu không hợp lệ, null nếu hợp lệ
-const checkDirectE2ee = async (sender, recipientId, content, encrypted) => {
+const checkDirectE2ee = async (sender, recipientId, encrypted) => {
   const recipient = await User.findById(recipientId)
     .select("e2ee.publicKey")
     .lean();
@@ -221,7 +252,7 @@ const checkDirectE2ee = async (sender, recipientId, content, encrypted) => {
     return null;
   }
 
-  if (content?.trim() && senderKey && recipientKey) {
+  if (senderKey && recipientKey) {
     return {
       status: 409,
       code: "E2EE_REQUIRED",
@@ -243,7 +274,7 @@ export const sendDirectMessage = async (req, res) => {
       imgUrl,
       attachment,
       replyToId, // id tin nhắn đang trả lời (không trả lời tin nào thì không có)
-      encrypted, // chữ đã mã hóa đầu cuối (khi cả 2 người đã bật mã hóa)
+      encrypted, // nội dung đã mã hóa đầu cuối (khi cả 2 người đã bật mã hóa)
     } = req.body;
     const senderId = req.user._id;
 
@@ -251,13 +282,14 @@ export const sendDirectMessage = async (req, res) => {
     if (invalid) {
       return res.status(400).json({ message: invalid });
     }
-    const cleanAttachment = normalizeAttachment(attachment);
     const cleanEncrypted = normalizeEncrypted(encrypted);
+    const cleanAttachment = cleanEncrypted
+      ? normalizeEncryptedAttachment(attachment)
+      : normalizeAttachment(attachment);
 
     const e2eeError = await checkDirectE2ee(
       req.user,
       recipientId,
-      content,
       cleanEncrypted,
     );
     if (e2eeError) {
@@ -486,6 +518,7 @@ export const recallMessage = async (req, res) => {
           "replyTo.content": null,
           "replyTo.imgUrl": null,
           "replyTo.encrypted": null,
+          "replyTo.attachment": null,
           "replyTo.isRecalled": true,
         },
       },

@@ -91,6 +91,44 @@ export const normalizeAttachment = (attachment) => {
   };
 };
 
+// ─── File đính kèm của tin đã mã hóa đầu cuối ────────────────────────────────
+// Ảnh đã mã hóa cũng là file đính kèm (server không biết nó là ảnh thật hay không)
+const ENCRYPTED_ATTACHMENT_TYPES = ["image", ...ATTACHMENT_TYPES];
+// video lớn nhất (25MB) cắt thành 4 phần 8MB, để dư 1 chút
+const MAX_FILE_PARTS = 10;
+
+// Link bản mã: phải là file raw do API upload-encrypted của app trả về
+const isOwnEncryptedUrl = (url) =>
+  isOwnCloudinaryUrl(url) && url.includes("/raw/upload/");
+
+// Chỉ giữ loại file và LINK của bản mã. Tên file, dung lượng, khóa mở file... phải nằm trong
+// phần đã mã hóa của tin nhắn; lỡ có gửi kèm ở đây thì cũng bỏ, không lưu vào database.
+// Trả về null nếu không hợp lệ
+export const normalizeEncryptedAttachment = (attachment) => {
+  if (!attachment || typeof attachment !== "object") return null;
+
+  const { type, url, nextUrls, thumbnailUrl } = attachment;
+  const otherParts = nextUrls ?? []; // file lớn: link của phần thứ 2, 3...
+
+  if (
+    !ENCRYPTED_ATTACHMENT_TYPES.includes(type) ||
+    !isOwnEncryptedUrl(url) ||
+    !Array.isArray(otherParts) ||
+    otherParts.length >= MAX_FILE_PARTS ||
+    !otherParts.every(isOwnEncryptedUrl) ||
+    (thumbnailUrl && !isOwnEncryptedUrl(thumbnailUrl))
+  ) {
+    return null;
+  }
+
+  return {
+    type,
+    url,
+    nextUrls: otherParts.length > 0 ? otherParts : undefined,
+    thumbnailUrl: thumbnailUrl || null,
+  };
+};
+
 export const updateConversationAfterCreateMessage = (
   conversation,
   message,
@@ -189,6 +227,11 @@ export const buildReplyTo = async (conversation, senderId, replyToId) => {
     imgUrl: original.imgUrl || null,
     isRecalled: false,
     encrypted: original.encrypted ?? null,
+    // tin gốc là ảnh đã mã hóa → chép link bản mã để máy người xem tự mở ảnh nhỏ
+    attachment:
+      original.encrypted && original.attachment?.type === "image"
+        ? original.attachment
+        : null,
   };
 };
 

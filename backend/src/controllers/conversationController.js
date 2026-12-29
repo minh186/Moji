@@ -690,7 +690,10 @@ const ATTACHMENT_PAGE_LIMIT = 30;
 
 const ATTACHMENT_FILTERS = {
   media: {
-    $or: [{ imgUrl: { $nin: [null, ""] } }, { "attachment.type": "video" }],
+    $or: [
+      { imgUrl: { $nin: [null, ""] } },
+      { "attachment.type": { $in: ["video", "image"] } }, // image = ảnh đã mã hóa
+    ],
   },
   file: { "attachment.type": "file" },
 };
@@ -711,7 +714,8 @@ export const getSharedAttachments = async (req, res) => {
     }
 
     const items = await Message.find(query)
-      .select("senderId imgUrl attachment createdAt")
+      // encrypted: file đã mã hóa thì máy người dùng cần phần này mới mở được file
+      .select("conversationId senderId imgUrl attachment encrypted createdAt")
       .sort({ createdAt: -1 }) // mới nhất trước
       .limit(ATTACHMENT_PAGE_LIMIT + 1) // lấy dư 1 để biết còn trang sau không
       .lean();

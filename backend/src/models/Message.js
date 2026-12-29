@@ -31,17 +31,23 @@ const callSchema = new mongoose.Schema(
   },
 );
 
-// File đính kèm: tài liệu, video hoặc tin nhắn thoại (ảnh vẫn dùng field imgUrl như cũ)
+// File đính kèm: tài liệu, video hoặc tin nhắn thoại (ảnh vẫn dùng field imgUrl như cũ).
+// Chat 1-1 đã mã hóa đầu cuối thì cả ảnh cũng nằm ở đây, và link ở đây chỉ là link của BẢN MÃ:
+// tên file, khóa mở file... nằm trong field "encrypted" của tin nhắn, server không biết
 const attachmentSchema = new mongoose.Schema(
   {
     type: {
       type: String,
-      enum: ["file", "video", "audio"], // audio = tin nhắn thoại (ghi âm)
+      enum: ["file", "video", "audio", "image"], // audio = ghi âm, image = ảnh đã mã hóa
       required: true,
     },
     url: {
       type: String, // link file trên Cloudinary
       required: true,
+    },
+    nextUrls: {
+      type: [String], // file đã mã hóa lớn hơn 8MB: link của phần thứ 2, 3...
+      default: undefined, // không có thì không lưu field này
     },
     thumbnailUrl: {
       type: String, // ảnh bìa, chỉ có ở video
@@ -69,12 +75,12 @@ const attachmentSchema = new mongoose.Schema(
   },
 );
 
-// Nội dung đã mã hóa đầu cuối (chỉ có ở tin chữ của chat 1-1 khi cả 2 người đã bật mã hóa).
+// Nội dung đã mã hóa đầu cuối (chỉ có ở chat 1-1 khi cả 2 người đã bật mã hóa).
 // Server chỉ cất giữ và chuyển đi, KHÔNG có khóa để đọc. Chi tiết cách mã hóa:
 // frontend/src/lib/e2ee.ts
 export const encryptedSchema = new mongoose.Schema(
   {
-    v: { type: Number, required: true }, // phiên bản cách mã hóa (hiện là 1)
+    v: { type: Number, required: true }, // bên trong là gì: 1 = chữ, 2 = tên + khóa mở file
     sk: { type: String, required: true }, // khóa công khai của người gửi lúc gửi
     rk: { type: String, required: true }, // khóa công khai của người nhận lúc gửi
     iv: { type: String, required: true }, // số ngẫu nhiên 12 byte, mỗi tin 1 số khác nhau
@@ -134,6 +140,10 @@ const replyToSchema = new mongoose.Schema(
       type: encryptedSchema, // tin gốc đã mã hóa → chép nguyên bản mã, máy người xem tự giải mã
       default: null,
     },
+    attachment: {
+      type: attachmentSchema, // tin gốc là ảnh đã mã hóa → link bản mã, để hiện ảnh nhỏ
+      default: null,
+    },
   },
   {
     _id: false,
@@ -160,7 +170,7 @@ const messageSchema = new mongoose.Schema(
     imgUrl: {
       type: String,
     },
-    // tin đã mã hóa đầu cuối: content = null, chữ thật nằm (đã mã hóa) ở đây
+    // tin đã mã hóa đầu cuối: content = null, chữ thật (hoặc tên + khóa mở file) nằm ở đây
     encrypted: {
       type: encryptedSchema,
       default: null,

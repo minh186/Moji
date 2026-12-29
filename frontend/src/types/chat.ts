@@ -19,9 +19,9 @@ export interface Group {
   createdBy: string;
 }
 
-// Chữ đã mã hóa đầu cuối (xem lib/e2ee.ts). Server chỉ cất giữ, không đọc được
+// Nội dung đã mã hóa đầu cuối (xem lib/e2ee.ts). Server chỉ cất giữ, không đọc được
 export interface EncryptedPayload {
-  v: number; // phiên bản cách mã hóa
+  v: number; // bên trong là gì: 1 = chữ, 2 = thông tin của 1 file (tên, khóa mở file...)
   sk: string; // khóa công khai người gửi
   rk: string; // khóa công khai người nhận
   iv: string; // số ngẫu nhiên 12 byte (base64)
@@ -74,17 +74,25 @@ export interface ConversationResponse {
   conversations: Conversation[];
 }
 
-// Loại file đính kèm (ảnh vẫn dùng field imgUrl riêng như cũ)
-export type AttachmentType = "file" | "video" | "audio"; // audio = tin nhắn thoại
+// Loại file đính kèm. audio = tin nhắn thoại, image = ảnh ĐÃ MÃ HÓA đầu cuối
+// (ảnh không mã hóa vẫn dùng field imgUrl riêng như cũ)
+export type AttachmentType = "file" | "video" | "audio" | "image";
 
 export interface Attachment {
   type: AttachmentType;
-  url: string;
+  url: string; // file đã mã hóa thì đây là link của BẢN MÃ, không mở thẳng được
   thumbnailUrl?: string | null; // ảnh bìa (chỉ có ở video)
   name?: string | null; // tên file gốc
   size?: number; // dung lượng (byte)
   mimeType?: string | null;
   duration?: number; // thời lượng (giây) của video và tin nhắn thoại
+
+  // ── Chỉ có ở file đã mã hóa đầu cuối (chat 1-1) ──
+  nextUrls?: string[]; // file lớn bị cắt thành nhiều phần: link của phần thứ 2, 3...
+  // Các field dưới KHÔNG do server gửi: máy mình giải mã tin nhắn mới có (lib/e2eeFile.ts)
+  key?: string; // khóa mở file (có key = file đã mã hóa và máy này mở được)
+  width?: number; // kích thước ảnh / video, để chừa sẵn chỗ trong lúc giải mã
+  height?: number;
 }
 
 // 1 cảm xúc của 1 người với tin nhắn (mỗi người tối đa 1 cảm xúc / tin)
@@ -101,6 +109,7 @@ export interface ReplyTo {
   imgUrl?: string | null; // tin gốc là ảnh → hiện ảnh nhỏ
   isRecalled?: boolean; // tin gốc đã bị thu hồi
   encrypted?: EncryptedPayload | null; // tin gốc đã mã hóa → máy mình giải mã ra content
+  attachment?: Attachment | null; // tin gốc là ảnh đã mã hóa → giải mã để hiện ảnh nhỏ
 }
 
 export interface Message {
@@ -108,12 +117,12 @@ export interface Message {
   conversationId: string;
   senderId: string;
   content: string | null;
-  // tin đã mã hóa đầu cuối: server gửi content = null, store giải mã xong thì
-  // điền chữ thật vào content (giao diện vẫn chỉ cần đọc content như trước)
+  // tin đã mã hóa đầu cuối: server gửi content = null, store giải mã xong thì điền chữ thật vào
+  // content, hoặc điền tên + khóa mở file vào attachment (giao diện vẫn đọc 2 field này như trước)
   encrypted?: EncryptedPayload | null;
   decryptError?: DecryptError | null; // có giá trị = chưa giải mã được (content là chữ thay thế)
   imgUrl?: string | null;
-  attachment?: Attachment | null; // file, video hoặc tin nhắn thoại
+  attachment?: Attachment | null; // file, video, tin nhắn thoại hoặc ảnh đã mã hóa
   call?: CallInfo | null; // chỉ có ở tin nhắn lịch sử cuộc gọi
   isSystem?: boolean; // tin nhắn hệ thống, vd "Minh đã đổi tên nhóm thành ..."
   reactions?: Reaction[]; // cảm xúc của mọi người
@@ -131,14 +140,19 @@ export interface Message {
 // Loại file khi xem "File phương tiện" (ảnh + video) hoặc "File" (tài liệu)
 export type SharedAttachmentKind = "media" | "file";
 
-// 1 tin nhắn có ảnh / video / tài liệu (GET /conversations/:id/attachments)
-export interface SharedAttachmentItem {
-  _id: string;
-  senderId: string;
-  imgUrl?: string | null;
-  attachment?: Attachment | null;
-  createdAt: string;
-}
+// 1 tin nhắn có ảnh / video / tài liệu (GET /conversations/:id/attachments).
+// Server chỉ gửi các field cần để hiện file. File đã mã hóa thì giải mã như tin nhắn thường
+export type SharedAttachmentItem = Pick<
+  Message,
+  | "_id"
+  | "conversationId"
+  | "senderId"
+  | "imgUrl"
+  | "attachment"
+  | "encrypted"
+  | "decryptError"
+  | "createdAt"
+>;
 
 export interface SharedAttachmentPage {
   items: SharedAttachmentItem[];

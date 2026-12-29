@@ -12,9 +12,9 @@ import crypto from "crypto";
 // Server không đọc được tin nên chỉ lưu dòng này; máy người dùng sẽ tự giải mã để hiện chữ thật
 export const ENCRYPTED_PREVIEW = "🔒 Tin nhắn đã mã hóa";
 
-// Phiên bản cách mã hóa hiện tại. Sau này đổi cách mã hóa thì tăng số này,
-// tin cũ vẫn biết mình được mã hóa theo cách nào
-export const E2EE_VERSION = 1;
+// Số "v" của tin đã mã hóa: bên trong là gì. Server chỉ biết tới đây, không đọc được
+export const E2EE_TEXT = 1; // chữ
+export const E2EE_FILE = 2; // tên, loại, khóa mở 1 file (bản mã của file nằm trên Cloudinary)
 
 // Số lần nhập sai mã PIN tối đa (Messenger cũng giới hạn số lần thử)
 export const MAX_PIN_ATTEMPTS = 10;
@@ -63,7 +63,7 @@ export const normalizeEncrypted = (encrypted) => {
   const { v, sk, rk, iv, ct } = encrypted;
 
   if (
-    v !== E2EE_VERSION ||
+    ![E2EE_TEXT, E2EE_FILE].includes(v) ||
     !isPublicKey(sk) ||
     !isPublicKey(rk) ||
     !isBase64(iv, 16, 16) || // IV 12 byte = đúng 16 ký tự base64

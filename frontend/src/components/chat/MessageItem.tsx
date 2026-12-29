@@ -6,12 +6,14 @@ import { Badge } from "../ui/badge";
 import { useState } from "react";
 import CallMessageContent from "./CallMessageContent";
 import FileMessageContent from "./FileMessageContent";
+import ImageMessageContent from "./ImageMessageContent";
 import VideoMessageContent from "./VideoMessageContent";
 import VoiceMessageContent from "./VoiceMessageContent";
 import MediaLightbox from "./MediaLightbox";
 import MessageTimeTooltip from "./MessageTimeTooltip";
 import { findSender, getParticipantName } from "@/lib/conversation";
 import { splitAiMentions } from "@/lib/aiMention";
+import { getImage } from "@/lib/attachment";
 import { canInteract } from "@/lib/message";
 import MessageActions from "../messageActions/MessageActions";
 import MessageReactions from "../messageActions/MessageReactions";
@@ -25,7 +27,7 @@ interface MessageItemProps {
   selectedConvo: Conversation;
   lastMessageStatus: "delivered" | "seen";
   isHighlighted?: boolean; // vừa nhảy tới từ kết quả tìm kiếm → viền sáng quanh bubble
-  isUnencrypted?: boolean; // chat 1-1 đã mã hóa đầu cuối mà tin chữ này lại không (getE2eeNotes)
+  isUnencrypted?: boolean; // chat 1-1 đã mã hóa đầu cuối mà tin này lại không (getE2eeNotes)
   aiBot?: Participant | null; // tài khoản Moji AI (để hiện tên, avatar khi AI trả lời trong nhóm)
 }
 
@@ -39,7 +41,7 @@ const MessageItem = ({
   isUnencrypted = false,
   aiBot,
 }: MessageItemProps) => {
-  const [lightboxSrc, setLightboxSrc] = useState<string | null>(null);
+  const [lightboxOpen, setLightboxOpen] = useState(false); // đang xem ảnh phóng to
   // bảng cảm xúc / menu 3 chấm / hộp thoại thu hồi đang mở → giữ thanh nút luôn hiện
   const [actionsOpen, setActionsOpen] = useState(false);
 
@@ -106,12 +108,13 @@ const MessageItem = ({
 
   // Xác định loại nội dung
   const hasText = !!message.content;
-  const hasImage = !!message.imgUrl;
-  const isImageOnly = hasImage && !hasText;
-  const attachment = message.attachment; // file, video hoặc tin nhắn thoại
+  const image = getImage(message);
+  // file, video hoặc tin nhắn thoại. decryptError: file đã mã hóa mà máy này chưa mở được
+  // → chỉ hiện dòng chữ báo lý do (nằm sẵn trong content)
+  const attachment = message.decryptError ? null : message.attachment;
   const hasVideo = attachment?.type === "video";
   // Ảnh/video không kèm chữ thì hiển thị sát viền bubble
-  const isMediaOnly = (hasImage || hasVideo) && !hasText;
+  const isMediaOnly = (!!image || hasVideo) && !hasText;
 
   // Thanh 3 nút [☺] [↩] [⋮]: bình thường ẩn (invisible: vẫn giữ chỗ nhưng không thấy,
   // không bấm được), di chuột vào hàng tin nhắn thì hiện (group-hover/message:visible).
@@ -132,8 +135,11 @@ const MessageItem = ({
   return (
     <div data-message-id={message._id}>
       {/* Lightbox */}
-      {lightboxSrc && (
-        <MediaLightbox src={lightboxSrc} onClose={() => setLightboxSrc(null)} />
+      {lightboxOpen && image && (
+        <MediaLightbox
+          attachment={image}
+          onClose={() => setLightboxOpen(false)}
+        />
       )}
 
       {/* Mốc thời gian (ở trên tin nhắn) */}
@@ -195,6 +201,14 @@ const MessageItem = ({
             </span>
           )}
 
+          {/* đoạn chat đã mã hóa đầu cuối mà ảnh, file này lại không
+              (tin chữ thì ghi ngay trong bubble, ở dưới) */}
+          {isUnencrypted && !hasText && (
+            <span className="px-1 text-xs text-muted-foreground">
+              ⚠️ Tin này không được mã hóa đầu cuối
+            </span>
+          )}
+
           {/* di chuột vào bubble thì hiện giờ gửi (ô giờ hiện phía trên,
               để không che thanh nút cảm xúc / trả lời nằm bên cạnh bubble) */}
           <MessageTimeTooltip createdAt={message.createdAt} side="top">
@@ -227,20 +241,11 @@ const MessageItem = ({
                 )}
               >
                 {/* Ảnh (nếu có) */}
-                {hasImage && (
-                  <img
-                    src={message.imgUrl!}
-                    alt="Ảnh tin nhắn"
-                    className={cn(
-                      "cursor-pointer object-contain hover:opacity-90 transition-opacity",
-                      // Ảnh kèm text thì có margin dưới, rounded khác
-                      isImageOnly
-                        ? "rounded-[inherit] max-w-full block"
-                        : "rounded-md mb-2 max-w-full block",
-                    )}
-                    style={{ maxWidth: 280, maxHeight: 320 }}
-                    onClick={() => setLightboxSrc(message.imgUrl!)}
-                    loading="lazy"
+                {image && (
+                  <ImageMessageContent
+                    attachment={image}
+                    withText={hasText}
+                    onOpen={() => setLightboxOpen(true)}
                   />
                 )}
 

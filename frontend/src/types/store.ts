@@ -249,7 +249,10 @@ export interface E2eeState {
   encryptForPeer: (
     peerId: string,
     text: string,
+    v?: number, // text là chữ (mặc định) hay thông tin của 1 file
   ) => Promise<EncryptedPayload | null>;
+  // file gửi cho người này có phải mã hóa không (hỏi trước khi upload)
+  mustEncryptFor: (peerId: string) => Promise<boolean>;
   handleSendError: (error: unknown, peerId: string) => Promise<boolean>;
   decryptMessage: (message: Message) => Promise<Message>;
   decryptMessages: (messages: Message[]) => Promise<Message[]>;
